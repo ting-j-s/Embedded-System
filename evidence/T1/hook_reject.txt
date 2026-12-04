@@ -1,0 +1,41 @@
+=== 坏提交 1：git commit -m "update code" ===
+git : 提交信息不符合规范：update code
+At line:24 char:9
++ $bad1 = git commit -m "update code" 2>&1 | Out-String
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (提交信息不符合规范：update code:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  ✗ 标题格式应为 `<type>(<scope>): <主题>`（注意冒号后有一个空格），例如 `feat(filter): 新增滑动平均滤波模块`
+  ✗ 缺少正文项 `改动:`
+  ✗ 缺少正文项 `AI协作:`
+
+正确示例：
+  feat(filter): 新增滑动平均滤波模块
+  
+  背景: REQ-002 要求电池电压采样结果平滑。
+  改动: 新增 src/moving_avg.c/.h，支持窗口1~16。
+  验证: python scripts/run_tests.py 全部通过。
+  AI协作: 是(Claude Code)；采纳窗口缓冲实现，人工修正了负数取整方向。
+
+详见 docs/guides/git-workflow.md；可使用 `git config commit.template .gitmessage` 获得模板。
+
+=== 半坏提交 2：feat(training) 缺少 验证: ===
+git : 提交信息不符合规范：feat(training): 添加环境探测练习脚本
+At line:29 char:9
++ $bad2 = git commit -F $tmpBad2 2>&1 | Out-String
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (提交信息不符合规范：feat(training): 添加环境探测练习脚本:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  ✗ 缺少正文项 `验证:`
+
+正确示例：
+  feat(filter): 新增滑动平均滤波模块
+  
+  背景: REQ-002 要求电池电压采样结果平滑。
+  改动: 新增 src/moving_avg.c/.h，支持窗口1~16。
+  验证: python scripts/run_tests.py 全部通过。
+  AI协作: 是(Claude Code)；采纳窗口缓冲实现，人工修正了负数取整方向。
+
+详见 docs/guides/git-workflow.md；可使用 `git config commit.template .gitmessage` 获得模板。
