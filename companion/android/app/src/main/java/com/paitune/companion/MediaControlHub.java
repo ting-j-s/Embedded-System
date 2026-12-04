@@ -1,0 +1,544 @@
+package com.paitune.companion;
+
+import android.app.NotificationManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.Build;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.view.KeyEvent;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 统一封装手机端多听歌软件 MediaSession 枚举、目标切换、播控与音量调节。
+ * 手动操控链与 DeepSeek AI 操控链共享本执行器。
+ */
+public final class MediaControlHub {
+
+    private static volatile String sSelectedPackage = "";
+    private static final Deque<String> sLogs = new ArrayDeque<>();
+    private static final int MAX_LOGS = 40;
+
+    private static final String[][] KNOWN_MUSIC_APPS = new String[][] {
+            {"com.netease.cloudmusic", "网易云音乐"},
+            {"com.kugou.android", "酷狗音乐"},
+            {"com.tencent.qqmusic", "QQ音乐"},
+            {"com.luna.music", "汽水音乐"},
+            {"cn.kuwo.player", "酷我音乐"},
+            {"cmccwm.mobilemusic", "咪咕音乐"},
+            {"com.spotify.music", "Spotify"},
+            {"com.apple.android.music", "Apple Music"},
+            {"com.miui.player", "小米音乐"},
+            {"com.heytap.music", "OPPO音乐"},
+            {"com.android.bbkmusic", "vivo音乐"},
+            {"com.huawei.music", "华为音乐"},
+    };
+
+    private MediaControlHub() {}
+
+    public static synchronized void log(String msg) {
+        String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        sLogs.addFirst("[" + ts + "] " + msg);
+        while (sLogs.size() > MAX_LOGS) {
+            sLogs.removeLast();
+        }
+    }
+
+    public static synchronized String getLogsText() {
+        StringBuilder sb = new StringBuilder();
+        for (String line : sLogs) {
+            sb.append(line).append('\n');
+        }
+        return sb.toString();
+    }
+
+    public static boolean hasNotificationAccess(Context ctx) {
+        if (PaiTuneNotificationListener.isConnected()) {
+            return true;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                ComponentName cn = new ComponentName(ctx, PaiTuneNotificationListener.class);
+                if (nm != null && nm.isNotificationListenerAccessGranted(cn)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        String enabled = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
+        return enabled != null && enabled.contains(ctx.getPackageName());
+    }
+
+    public static Map<String, String> getInstalledMusicApps(Context ctx) {
+        Map<String, String> found = new LinkedHashMap<>();
+        PackageManager pm = ctx.getPackageManager();
+        for (String[] pair : KNOWN_MUSIC_APPS) {
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(pair[0], 0);
+                CharSequence lbl = pm.getApplicationLabel(ai);
+                found.put(pair[0], lbl != null ? lbl.toString() : pair[1]);
+            } catch (Exception ignored) {}
+        }
+        return found;
+    }
+
+    public static boolean launchApp(Context ctx, String pkg) {
+        try {
+            Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(launch);
+                return true;
+            }
+        } catch (Exception e) {
+            log("拉起软件失败(" + pkg + "): " + e.getMessage());
+        }
+        return false;
+    }
+
+    public static String getSelectedPackage() {
+        return sSelectedPackage;
+    }
+
+    public static void setSelectedPackage(String pkg) {
+        sSelectedPackage = (pkg == null) ? "" : pkg.trim();
+    }
+
+    public static List<MediaController> getActiveControllers(Context ctx) {
+        List<MediaController> result = new ArrayList<>();
+        if (!hasNotificationAccess(ctx)) {
+            return result;
+        }
+        try {
+            MediaSessionManager msm = (MediaSessionManager) ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm == null) return result;
+            ComponentName cn = new ComponentName(ctx, PaiTuneNotificationListener.class);
+            List<MediaController> list = msm.getActiveSessions(cn);
+            if (list != null) {
+                result.addAll(list);
+            }
+        } catch (SecurityException e) {
+            log("无通知使用权: " + e.getMessage());
+        } catch (Exception e) {
+            log("获取媒体会话异常: " + e.getMessage());
+        }
+        return result;
+    }
+
+    public static String getAppLabel(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "";
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            CharSequence label = pm.getApplicationLabel(ai);
+            return label != null ? label.toString() : pkg;
+        } catch (Exception e) {
+            return pkg;
+        }
+    }
+
+    private static boolean isPlaying(MediaController mc) {
+        PlaybackState st = mc.getPlaybackState();
+        return st != null && st.getState() == PlaybackState.STATE_PLAYING;
+    }
+
+    private static String safeMeta(MediaMetadata md, String key) {
+        if (md == null) return "";
+        CharSequence cs = md.getText(key);
+        return cs != null ? cs.toString() : "";
+    }
+
+    public static int getVolumePercent(Context ctx) {
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return 0;
+        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (max <= 0) return 0;
+        return (cur * 100 + max / 2) / max;
+    }
+
+    /**
+     * 仅按明确指定的 appQuery 或 sSelectedPackage 精确匹配活跃 MediaController。
+     * 绝不在用户已明确指定目标软件时静默回退到其他正在播放的软件（避免选网易云却控酷狗）。
+     */
+    private static MediaController resolveController(Context ctx, List<MediaController> list, String appQuery, boolean allowAutoPick) {
+        if (list.isEmpty()) return null;
+
+        String q = (appQuery != null && !appQuery.trim().isEmpty()) ? appQuery.trim() : sSelectedPackage;
+        if (q != null && !q.isEmpty()) {
+            String ql = q.toLowerCase(Locale.ROOT);
+            for (MediaController mc : list) {
+                String pkg = mc.getPackageName();
+                String label = getAppLabel(ctx, pkg);
+                if (pkg.equalsIgnoreCase(q) || label.equalsIgnoreCase(q)
+                        || pkg.toLowerCase(Locale.ROOT).contains(ql)
+                        || label.toLowerCase(Locale.ROOT).contains(ql)) {
+                    sSelectedPackage = pkg;
+                    return mc;
+                }
+            }
+            // 用户明确指定了目标软件，但该软件当前没有活跃 MediaSession：不回退到别的软件！
+            return null;
+        }
+
+        if (!allowAutoPick) return null;
+
+        for (MediaController mc : list) {
+            if (isPlaying(mc)) {
+                sSelectedPackage = mc.getPackageName();
+                return mc;
+            }
+        }
+        MediaController first = list.get(0);
+        sSelectedPackage = first.getPackageName();
+        return first;
+    }
+
+    private static void sendTargetedMediaKey(Context ctx, String pkg, int keyCode) {
+        long now = SystemClock.uptimeMillis();
+        Intent down = new Intent(Intent.ACTION_MEDIA_BUTTON);
+        down.setPackage(pkg);
+        down.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        ctx.sendBroadcast(down);
+
+        Intent up = new Intent(Intent.ACTION_MEDIA_BUTTON);
+        up.setPackage(pkg);
+        up.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+        ctx.sendBroadcast(up);
+    }
+
+    /**
+     * 强制停止其他正在播放的音乐进程（三通道保险）：
+     * 1) 对除 keepPkg 外的所有活跃 MediaController 发送 TransportControls.pause() + 定向 KEYCODE_MEDIA_PAUSE；
+     * 2) 对除 keepPkg 外的所有已安装常见听歌软件补发定向 KEYCODE_MEDIA_PAUSE（即使系统未上报其 MediaSession）；
+     * 3) 短暂抢占 AUDIOFOCUS_GAIN 触发系统 AUDIOFOCUS_LOSS 再释放。
+     */
+    private static void forceStopOtherPlayers(Context ctx, List<MediaController> list, String keepPkg) {
+        int sessionPaused = 0;
+        java.util.Set<String> alreadySignaled = new java.util.HashSet<>();
+        for (MediaController mc : list) {
+            String otherPkg = mc.getPackageName();
+            if (otherPkg.equals(keepPkg)) continue;
+            alreadySignaled.add(otherPkg);
+            try {
+                mc.getTransportControls().pause();
+            } catch (Exception ignored) {}
+            try {
+                sendTargetedMediaKey(ctx, otherPkg, KeyEvent.KEYCODE_MEDIA_PAUSE);
+            } catch (Exception ignored) {}
+            sessionPaused++;
+            log("强制停播活跃会话: [" + getAppLabel(ctx, otherPkg) + "]");
+        }
+
+        // 对其余已安装听歌软件也补发定向 PAUSE，防止系统未返回其会话导致漏停
+        for (Map.Entry<String, String> e : getInstalledMusicApps(ctx).entrySet()) {
+            String otherPkg = e.getKey();
+            if (otherPkg.equals(keepPkg) || alreadySignaled.contains(otherPkg)) continue;
+            try {
+                sendTargetedMediaKey(ctx, otherPkg, KeyEvent.KEYCODE_MEDIA_PAUSE);
+            } catch (Exception ignored) {}
+        }
+        if (sessionPaused == 0) {
+            log("活跃会话数=" + list.size() + "，已向其他已安装听歌软件广播定向 PAUSE");
+        }
+
+        // 系统级 AudioFocus 抢占：强制让所有非目标播放器收到 AUDIOFOCUS_LOSS 并立即停播
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(attrs)
+                            .setOnAudioFocusChangeListener(focusChange -> {})
+                            .build();
+                    am.requestAudioFocus(req);
+                    Thread.sleep(220);
+                    am.abandonAudioFocusRequest(req);
+                } else {
+                    AudioManager.OnAudioFocusChangeListener l = focusChange -> {};
+                    am.requestAudioFocus(l, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+                    Thread.sleep(220);
+                    am.abandonAudioFocus(l);
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static JSONObject buildStatusJson(Context ctx) {
+        JSONObject root = new JSONObject();
+        try {
+            boolean hasPerm = hasNotificationAccess(ctx);
+            List<MediaController> list = getActiveControllers(ctx);
+            MediaController active = resolveController(ctx, list, null, true);
+
+            JSONArray appsArr = new JSONArray();
+            Map<String, JSONObject> merged = new LinkedHashMap<>();
+            for (MediaController mc : list) {
+                MediaMetadata md = mc.getMetadata();
+                JSONObject item = new JSONObject();
+                item.put("package", mc.getPackageName());
+                item.put("name", getAppLabel(ctx, mc.getPackageName()));
+                item.put("title", safeMeta(md, MediaMetadata.METADATA_KEY_TITLE));
+                item.put("artist", safeMeta(md, MediaMetadata.METADATA_KEY_ARTIST));
+                item.put("playing", isPlaying(mc));
+                item.put("session_active", true);
+                merged.put(mc.getPackageName(), item);
+            }
+            for (Map.Entry<String, String> entry : getInstalledMusicApps(ctx).entrySet()) {
+                if (!merged.containsKey(entry.getKey())) {
+                    JSONObject item = new JSONObject();
+                    item.put("package", entry.getKey());
+                    item.put("name", entry.getValue());
+                    item.put("title", "");
+                    item.put("artist", "");
+                    item.put("playing", false);
+                    item.put("session_active", false);
+                    merged.put(entry.getKey(), item);
+                }
+            }
+            for (JSONObject item : merged.values()) {
+                appsArr.put(item);
+            }
+
+            if ((sSelectedPackage == null || sSelectedPackage.isEmpty()) && active == null && !merged.isEmpty()) {
+                sSelectedPackage = merged.keySet().iterator().next();
+            }
+
+            root.put("ok", true);
+            root.put("notification_access", hasPerm);
+            root.put("listener_connected", PaiTuneNotificationListener.isConnected());
+            root.put("volume", getVolumePercent(ctx));
+            root.put("apps", appsArr);
+
+            if (active != null) {
+                MediaMetadata md = active.getMetadata();
+                root.put("selected_app", active.getPackageName());
+                root.put("selected_name", getAppLabel(ctx, active.getPackageName()));
+                root.put("title", safeMeta(md, MediaMetadata.METADATA_KEY_TITLE));
+                root.put("artist", safeMeta(md, MediaMetadata.METADATA_KEY_ARTIST));
+                root.put("playing", isPlaying(active));
+            } else if (sSelectedPackage != null && !sSelectedPackage.isEmpty() && merged.containsKey(sSelectedPackage)) {
+                root.put("selected_app", sSelectedPackage);
+                root.put("selected_name", merged.get(sSelectedPackage).optString("name", sSelectedPackage));
+                root.put("title", "");
+                root.put("artist", "");
+                root.put("playing", false);
+            } else {
+                root.put("selected_app", "");
+                root.put("selected_name", "");
+                root.put("title", "");
+                root.put("artist", "");
+                root.put("playing", false);
+            }
+        } catch (Exception e) {
+            try {
+                root.put("ok", false);
+                root.put("error", e.getMessage());
+            } catch (Exception ignored) {}
+        }
+        return root;
+    }
+
+    private static void dispatchGlobalMediaKey(Context ctx, int keyCode) {
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        long now = SystemClock.uptimeMillis();
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+    }
+
+    public static JSONObject executeControl(Context ctx, String appQuery, String action, int value) {
+        JSONObject resp = new JSONObject();
+        try {
+            if (action == null || action.trim().isEmpty()) {
+                resp.put("ok", false);
+                resp.put("error", "missing action");
+                return resp;
+            }
+            String act = action.trim().toLowerCase(Locale.ROOT);
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+
+            if ("vol_up".equals(act)) {
+                if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                log("音量+ -> " + getVolumePercent(ctx) + "%");
+                JSONObject st = buildStatusJson(ctx);
+                st.put("executed", act);
+                return st;
+            }
+            if ("vol_down".equals(act)) {
+                if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                log("音量- -> " + getVolumePercent(ctx) + "%");
+                JSONObject st = buildStatusJson(ctx);
+                st.put("executed", act);
+                return st;
+            }
+            if ("vol_set".equals(act)) {
+                int clamped = Math.max(0, Math.min(100, value));
+                if (am != null) {
+                    int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int idx = (clamped * max + 50) / 100;
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, idx, AudioManager.FLAG_SHOW_UI);
+                }
+                log("音量设至 " + clamped + "% (实际 " + getVolumePercent(ctx) + "%)");
+                JSONObject st = buildStatusJson(ctx);
+                st.put("executed", act);
+                return st;
+            }
+
+            List<MediaController> list = getActiveControllers(ctx);
+            String requestedApp = (appQuery != null && !appQuery.trim().isEmpty()) ? appQuery.trim() : sSelectedPackage;
+            MediaController target = resolveController(ctx, list, appQuery, requestedApp == null || requestedApp.isEmpty());
+
+            if ("select_app".equals(act)) {
+                if (target != null) {
+                    log("静默切换活跃目标软件: " + getAppLabel(ctx, target.getPackageName()));
+                    JSONObject st = buildStatusJson(ctx);
+                    st.put("executed", act);
+                    return st;
+                }
+                // 仅静默更新选中目标，不弹出/跳转音乐软件页面
+                String q = appQuery != null ? appQuery.trim().toLowerCase(Locale.ROOT) : "";
+                for (Map.Entry<String, String> e : getInstalledMusicApps(ctx).entrySet()) {
+                    if (!q.isEmpty() && (e.getKey().toLowerCase(Locale.ROOT).contains(q)
+                            || e.getValue().toLowerCase(Locale.ROOT).contains(q))) {
+                        sSelectedPackage = e.getKey();
+                        log("已静默切换目标软件: " + e.getValue());
+                        JSONObject st = buildStatusJson(ctx);
+                        st.put("executed", act);
+                        return st;
+                    }
+                }
+                resp.put("ok", false);
+                resp.put("error", "未找到匹配的听歌软件");
+                return resp;
+            }
+
+            if (target != null) {
+                MediaController.TransportControls tc = target.getTransportControls();
+                String appName = getAppLabel(ctx, target.getPackageName());
+                // 任何播放/暂停/上下首指令都先强制停掉其他音乐进程，确保单源互斥
+                if ("play".equals(act) || "pause".equals(act) || "play_pause".equals(act)
+                        || "next".equals(act) || "prev".equals(act) || "previous".equals(act)) {
+                    forceStopOtherPlayers(ctx, list, target.getPackageName());
+                }
+                switch (act) {
+                    case "play":
+                        tc.play();
+                        break;
+                    case "pause":
+                        tc.pause();
+                        break;
+                    case "play_pause":
+                        if (isPlaying(target)) {
+                            tc.pause();
+                        } else {
+                            tc.play();
+                        }
+                        break;
+                    case "next":
+                        tc.skipToNext();
+                        break;
+                    case "prev":
+                    case "previous":
+                        tc.skipToPrevious();
+                        break;
+                    default:
+                        resp.put("ok", false);
+                        resp.put("error", "unsupported action: " + act);
+                        return resp;
+                }
+                log("[" + appName + "] 精确执行: " + act);
+            } else if (requestedApp != null && !requestedApp.isEmpty()) {
+                // 用户明确选了某个软件但尚未建立活跃 MediaSession：仅定向发给该包，绝不误控其他软件
+                String targetPkg = requestedApp;
+                String targetName = getAppLabel(ctx, targetPkg);
+                for (Map.Entry<String, String> e : getInstalledMusicApps(ctx).entrySet()) {
+                    String ql = requestedApp.toLowerCase(Locale.ROOT);
+                    if (e.getKey().equalsIgnoreCase(requestedApp)
+                            || e.getValue().toLowerCase(Locale.ROOT).contains(ql)) {
+                        targetPkg = e.getKey();
+                        targetName = e.getValue();
+                        break;
+                    }
+                }
+                int keyCode;
+                switch (act) {
+                    case "play": keyCode = KeyEvent.KEYCODE_MEDIA_PLAY; break;
+                    case "pause": keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE; break;
+                    case "play_pause": keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; break;
+                    case "next": keyCode = KeyEvent.KEYCODE_MEDIA_NEXT; break;
+                    case "prev":
+                    case "previous": keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS; break;
+                    default:
+                        resp.put("ok", false);
+                        resp.put("error", "unsupported action: " + act);
+                        return resp;
+                }
+                forceStopOtherPlayers(ctx, list, targetPkg);
+                sendTargetedMediaKey(ctx, targetPkg, keyCode);
+                log("[" + targetName + "] 无活跃会话，已强制停播旧进程并发送定向媒体键(" + act + ")");
+            } else {
+                // 未指定任何软件时的全局兜底
+                switch (act) {
+                    case "play":
+                        dispatchGlobalMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PLAY);
+                        break;
+                    case "pause":
+                        dispatchGlobalMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PAUSE);
+                        break;
+                    case "play_pause":
+                        dispatchGlobalMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                        break;
+                    case "next":
+                        dispatchGlobalMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_NEXT);
+                        break;
+                    case "prev":
+                    case "previous":
+                        dispatchGlobalMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                        break;
+                    default:
+                        resp.put("ok", false);
+                        resp.put("error", "unsupported action: " + act);
+                        return resp;
+                }
+                log("[系统媒体键兜底] 执行: " + act);
+            }
+
+            JSONObject st = buildStatusJson(ctx);
+            st.put("executed", act);
+            return st;
+        } catch (Exception e) {
+            try {
+                resp.put("ok", false);
+                resp.put("error", e.getMessage());
+            } catch (Exception ignored) {}
+            return resp;
+        }
+    }
+}
