@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -216,16 +217,34 @@ public final class MediaControlHub {
         return first;
     }
 
+    /**
+     * Android 8+ 限制隐式广播：通过 PackageManager 解析目标听歌软件显式 MediaButtonReceiver ComponentName，
+     * 精准投递 ACTION_MEDIA_BUTTON（解决酷狗等软件未激活 MediaSession 时忽略 setPackage 广播的问题）。
+     */
     private static void sendTargetedMediaKey(Context ctx, String pkg, int keyCode) {
         long now = SystemClock.uptimeMillis();
-        Intent down = new Intent(Intent.ACTION_MEDIA_BUTTON);
-        down.setPackage(pkg);
-        down.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
-        ctx.sendBroadcast(down);
+        ComponentName receiver = null;
+        try {
+            Intent query = new Intent(Intent.ACTION_MEDIA_BUTTON);
+            query.setPackage(pkg);
+            List<ResolveInfo> ris = ctx.getPackageManager().queryBroadcastReceivers(query, 0);
+            if (ris != null && !ris.isEmpty() && ris.get(0).activityInfo != null) {
+                receiver = new ComponentName(ris.get(0).activityInfo.packageName, ris.get(0).activityInfo.name);
+            }
+        } catch (Exception ignored) {}
 
+        Intent down = new Intent(Intent.ACTION_MEDIA_BUTTON);
         Intent up = new Intent(Intent.ACTION_MEDIA_BUTTON);
-        up.setPackage(pkg);
+        if (receiver != null) {
+            down.setComponent(receiver);
+            up.setComponent(receiver);
+        } else {
+            down.setPackage(pkg);
+            up.setPackage(pkg);
+        }
+        down.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
         up.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+        ctx.sendBroadcast(down);
         ctx.sendBroadcast(up);
     }
 
@@ -466,10 +485,12 @@ public final class MediaControlHub {
                         break;
                     case "next":
                         tc.skipToNext();
+                        if (!isPlaying(target)) tc.play();
                         break;
                     case "prev":
                     case "previous":
                         tc.skipToPrevious();
+                        if (!isPlaying(target)) tc.play();
                         break;
                     default:
                         resp.put("ok", false);
