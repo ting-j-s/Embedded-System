@@ -103,10 +103,30 @@ static void test_fsm_transitions_and_offline_recovery(void)
     MU_EQ_INT(MUSIC_STATE_OFFLINE, m.state);
 }
 
+static void test_parse_ai_nested_status_json(void)
+{
+    const char *ai_resp =
+        "{\"ok\":true,\"reply\":\"已切换并播放\",\"executed\":[{\"app\":\"com.netease.cloudmusic\",\"action\":\"play\"}],"
+        "\"status\":{\"ok\":true,\"volume\":62,"
+        "\"apps\":[{\"package\":\"com.kugou.android\",\"name\":\"酷狗音乐\",\"playing\":false},"
+        "{\"package\":\"com.netease.cloudmusic\",\"name\":\"网易云音乐\",\"playing\":true}],"
+        "\"selected_app\":\"com.netease.cloudmusic\",\"selected_name\":\"网易云音乐\","
+        "\"title\":\"由此去\",\"artist\":\"黄诗扶\",\"playing\":true}}";
+
+    music_status_t st;
+    MU_EQ_INT(0, music_parse_status_json(ai_resp, &st));
+    MU_CHECK(strcmp(st.selected_app, "com.netease.cloudmusic") == 0);
+    MU_CHECK(strcmp(st.selected_name, "网易云音乐") == 0);
+    MU_CHECK(st.playing == true);
+    MU_EQ_INT(62, (int)st.volume);
+    MU_EQ_INT(2, (int)st.app_count);
+}
+
 int main(void)
 {
     MU_RUN(test_build_control_and_ai_json);
     MU_RUN(test_parse_status_json_multi_apps);
     MU_RUN(test_fsm_transitions_and_offline_recovery);
+    MU_RUN(test_parse_ai_nested_status_json);
     return MU_SUMMARY();
 }

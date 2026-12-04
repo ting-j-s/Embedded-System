@@ -163,44 +163,73 @@ int music_parse_status_json(const char *json, music_status_t *out)
         return -1;
     }
 
+    /* 兼容 POST /api/ai 返回的嵌套 {"ok":true,"reply":"...","status":{...}} 结构 */
+    const char *obj_start = json;
+    const char *obj_end = end;
+    const char *st_v = find_key_val(json, end, "status");
+    if (st_v != NULL && st_v < end && *st_v == '{') {
+        obj_start = st_v;
+        int d = 0;
+        bool in_s = false;
+        const char *q = st_v;
+        while (q < end) {
+            char c = *q;
+            if (in_s) {
+                if (c == '\\' && q + 1 < end) { q += 2; continue; }
+                if (c == '"') in_s = false;
+            } else {
+                if (c == '"') in_s = true;
+                else if (c == '{') d++;
+                else if (c == '}') {
+                    d--;
+                    if (d == 0) {
+                        obj_end = q + 1;
+                        break;
+                    }
+                }
+            }
+            q++;
+        }
+    }
+
     music_status_t tmp;
     memset(&tmp, 0, sizeof(tmp));
 
-    (void)extract_json_string(json, end, "selected_app", tmp.selected_app, sizeof(tmp.selected_app));
-    (void)extract_json_string(json, end, "selected_name", tmp.selected_name, sizeof(tmp.selected_name));
-    (void)extract_json_string(json, end, "title", tmp.title, sizeof(tmp.title));
-    (void)extract_json_string(json, end, "artist", tmp.artist, sizeof(tmp.artist));
-    (void)extract_json_bool(json, end, "playing", &tmp.playing);
+    (void)extract_json_string(obj_start, obj_end, "selected_app", tmp.selected_app, sizeof(tmp.selected_app));
+    (void)extract_json_string(obj_start, obj_end, "selected_name", tmp.selected_name, sizeof(tmp.selected_name));
+    (void)extract_json_string(obj_start, obj_end, "title", tmp.title, sizeof(tmp.title));
+    (void)extract_json_string(obj_start, obj_end, "artist", tmp.artist, sizeof(tmp.artist));
+    (void)extract_json_bool(obj_start, obj_end, "playing", &tmp.playing);
 
     int vol = 0;
-    if (extract_json_int(json, end, "volume", &vol) == 0) {
+    if (extract_json_int(obj_start, obj_end, "volume", &vol) == 0) {
         if (vol < 0) vol = 0;
         if (vol > 100) vol = 100;
         tmp.volume = (uint8_t)vol;
     }
 
     /* 解析 apps 数组 */
-    const char *apps_v = find_key_val(json, end, "apps");
-    if (apps_v != NULL && apps_v < end && *apps_v == '[') {
+    const char *apps_v = find_key_val(obj_start, obj_end, "apps");
+    if (apps_v != NULL && apps_v < obj_end && *apps_v == '[') {
         const char *p = apps_v + 1;
-        while (p < end && *p != ']' && tmp.app_count < MUSIC_MAX_APPS) {
-            const char *obj_s = (const char *)memchr(p, '{', (size_t)(end - p));
-            const char *arr_e = (const char *)memchr(p, ']', (size_t)(end - p));
+        while (p < obj_end && *p != ']' && tmp.app_count < MUSIC_MAX_APPS) {
+            const char *obj_s = (const char *)memchr(p, '{', (size_t)(obj_end - p));
+            const char *arr_e = (const char *)memchr(p, ']', (size_t)(obj_end - p));
             if (obj_s == NULL || (arr_e != NULL && arr_e < obj_s)) {
                 break;
             }
-            const char *obj_e = (const char *)memchr(obj_s, '}', (size_t)(end - obj_s));
-            if (obj_e == NULL) {
+            const char *item_e = (const char *)memchr(obj_s, '}', (size_t)(obj_end - obj_s));
+            if (item_e == NULL) {
                 break;
             }
             music_app_info_t *ai = &tmp.apps[tmp.app_count];
-            if (extract_json_string(obj_s, obj_e, "package", ai->package, sizeof(ai->package)) == 0
+            if (extract_json_string(obj_s, item_e, "package", ai->package, sizeof(ai->package)) == 0
                 && ai->package[0] != '\0') {
-                (void)extract_json_string(obj_s, obj_e, "name", ai->name, sizeof(ai->name));
-                (void)extract_json_bool(obj_s, obj_e, "playing", &ai->playing);
+                (void)extract_json_string(obj_s, item_e, "name", ai->name, sizeof(ai->name));
+                (void)extract_json_bool(obj_s, item_e, "playing", &ai->playing);
                 tmp.app_count++;
             }
-            p = obj_e + 1;
+            p = item_e + 1;
         }
     }
 
