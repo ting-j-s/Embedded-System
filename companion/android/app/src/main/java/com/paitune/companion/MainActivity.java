@@ -200,10 +200,18 @@ public class MainActivity extends Activity {
                 String pkg = a.optString("package");
                 String name = a.optString("name");
                 boolean isSel = pkg.equals(selPkg);
-                Button b = makeBtn((isSel ? "★ " : "") + name + (a.optBoolean("playing") ? " [播放中]" : ""),
+                boolean playingApp = a.optBoolean("playing", false);
+                boolean sessActive = a.optBoolean("session_active", false);
+                String tag = playingApp ? " [播放中]" : (sessActive ? " [会话活跃]" : " [已安装]");
+                Button b = makeBtn((isSel ? "★ " : "") + name + tag,
                         v -> {
                             MediaControlHub.setSelectedPackage(pkg);
-                            MediaControlHub.log("手动切换目标软件: " + name);
+                            if (!sessActive) {
+                                MediaControlHub.launchApp(this, pkg);
+                                MediaControlHub.log("切换并拉起目标软件: " + name);
+                            } else {
+                                MediaControlHub.log("手动切换目标软件: " + name);
+                            }
                             refreshUi();
                         });
                 appsContainer.addView(b);

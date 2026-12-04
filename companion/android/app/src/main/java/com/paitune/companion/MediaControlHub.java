@@ -1,7 +1,9 @@
 package com.paitune.companion;
 
+import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.media.AudioManager;
@@ -9,6 +11,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.KeyEvent;
@@ -21,8 +24,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 统一封装手机端多听歌软件 MediaSession 枚举、目标切换、播控与音量调节。
@@ -33,6 +38,21 @@ public final class MediaControlHub {
     private static volatile String sSelectedPackage = "";
     private static final Deque<String> sLogs = new ArrayDeque<>();
     private static final int MAX_LOGS = 40;
+
+    private static final String[][] KNOWN_MUSIC_APPS = new String[][] {
+            {"com.netease.cloudmusic", "网易云音乐"},
+            {"com.kugou.android", "酷狗音乐"},
+            {"com.tencent.qqmusic", "QQ音乐"},
+            {"com.luna.music", "汽水音乐"},
+            {"cn.kuwo.player", "酷我音乐"},
+            {"cmccwm.mobilemusic", "咪咕音乐"},
+            {"com.spotify.music", "Spotify"},
+            {"com.apple.android.music", "Apple Music"},
+            {"com.miui.player", "小米音乐"},
+            {"com.heytap.music", "OPPO音乐"},
+            {"com.android.bbkmusic", "vivo音乐"},
+            {"com.huawei.music", "华为音乐"},
+    };
 
     private MediaControlHub() {}
 
@@ -53,8 +73,47 @@ public final class MediaControlHub {
     }
 
     public static boolean hasNotificationAccess(Context ctx) {
+        if (PaiTuneNotificationListener.isConnected()) {
+            return true;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                ComponentName cn = new ComponentName(ctx, PaiTuneNotificationListener.class);
+                if (nm != null && nm.isNotificationListenerAccessGranted(cn)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
         String enabled = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
         return enabled != null && enabled.contains(ctx.getPackageName());
+    }
+
+    public static Map<String, String> getInstalledMusicApps(Context ctx) {
+        Map<String, String> found = new LinkedHashMap<>();
+        PackageManager pm = ctx.getPackageManager();
+        for (String[] pair : KNOWN_MUSIC_APPS) {
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(pair[0], 0);
+                CharSequence lbl = pm.getApplicationLabel(ai);
+                found.put(pair[0], lbl != null ? lbl.toString() : pair[1]);
+            } catch (Exception ignored) {}
+        }
+        return found;
+    }
+
+    public static boolean launchApp(Context ctx, String pkg) {
+        try {
+            Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(launch);
+                return true;
+            }
+        } catch (Exception e) {
+            log("拉起软件失败(" + pkg + "): " + e.getMessage());
+        }
+        return false;
     }
 
     public static String getSelectedPackage() {
@@ -155,6 +214,7 @@ public final class MediaControlHub {
             MediaController active = resolveController(ctx, list, null);
 
             JSONArray appsArr = new JSONArray();
+            Map<String, JSONObject> merged = new LinkedHashMap<>();
             for (MediaController mc : list) {
                 MediaMetadata md = mc.getMetadata();
                 JSONObject item = new JSONObject();
@@ -163,11 +223,32 @@ public final class MediaControlHub {
                 item.put("title", safeMeta(md, MediaMetadata.METADATA_KEY_TITLE));
                 item.put("artist", safeMeta(md, MediaMetadata.METADATA_KEY_ARTIST));
                 item.put("playing", isPlaying(mc));
+                item.put("session_active", true);
+                merged.put(mc.getPackageName(), item);
+            }
+            for (Map.Entry<String, String> entry : getInstalledMusicApps(ctx).entrySet()) {
+                if (!merged.containsKey(entry.getKey())) {
+                    JSONObject item = new JSONObject();
+                    item.put("package", entry.getKey());
+                    item.put("name", entry.getValue());
+                    item.put("title", "");
+                    item.put("artist", "");
+                    item.put("playing", false);
+                    item.put("session_active", false);
+                    merged.put(entry.getKey(), item);
+                }
+            }
+            for (JSONObject item : merged.values()) {
                 appsArr.put(item);
+            }
+
+            if ((sSelectedPackage == null || sSelectedPackage.isEmpty()) && active == null && !merged.isEmpty()) {
+                sSelectedPackage = merged.keySet().iterator().next();
             }
 
             root.put("ok", true);
             root.put("notification_access", hasPerm);
+            root.put("listener_connected", PaiTuneNotificationListener.isConnected());
             root.put("volume", getVolumePercent(ctx));
             root.put("apps", appsArr);
 
@@ -178,6 +259,12 @@ public final class MediaControlHub {
                 root.put("title", safeMeta(md, MediaMetadata.METADATA_KEY_TITLE));
                 root.put("artist", safeMeta(md, MediaMetadata.METADATA_KEY_ARTIST));
                 root.put("playing", isPlaying(active));
+            } else if (sSelectedPackage != null && !sSelectedPackage.isEmpty() && merged.containsKey(sSelectedPackage)) {
+                root.put("selected_app", sSelectedPackage);
+                root.put("selected_name", merged.get(sSelectedPackage).optString("name", sSelectedPackage));
+                root.put("title", "");
+                root.put("artist", "");
+                root.put("playing", false);
             } else {
                 root.put("selected_app", "");
                 root.put("selected_name", "");
@@ -244,15 +331,28 @@ public final class MediaControlHub {
             MediaController target = resolveController(ctx, list, appQuery);
 
             if ("select_app".equals(act)) {
-                if (target == null) {
-                    resp.put("ok", false);
-                    resp.put("error", "未找到匹配的活跃听歌软件，请先在手机打开听歌软件并授予通知使用权");
-                    return resp;
+                if (target != null) {
+                    log("切换活跃目标软件: " + getAppLabel(ctx, target.getPackageName()));
+                    JSONObject st = buildStatusJson(ctx);
+                    st.put("executed", act);
+                    return st;
                 }
-                log("切换目标软件: " + getAppLabel(ctx, target.getPackageName()));
-                JSONObject st = buildStatusJson(ctx);
-                st.put("executed", act);
-                return st;
+                // Try matching installed music apps & launching it
+                String q = appQuery != null ? appQuery.trim().toLowerCase(Locale.ROOT) : "";
+                for (Map.Entry<String, String> e : getInstalledMusicApps(ctx).entrySet()) {
+                    if (!q.isEmpty() && (e.getKey().toLowerCase(Locale.ROOT).contains(q)
+                            || e.getValue().toLowerCase(Locale.ROOT).contains(q))) {
+                        sSelectedPackage = e.getKey();
+                        launchApp(ctx, e.getKey());
+                        log("已选中并拉起已安装软件: " + e.getValue());
+                        JSONObject st = buildStatusJson(ctx);
+                        st.put("executed", act);
+                        return st;
+                    }
+                }
+                resp.put("ok", false);
+                resp.put("error", "未找到匹配的听歌软件");
+                return resp;
             }
 
             if (target != null) {
