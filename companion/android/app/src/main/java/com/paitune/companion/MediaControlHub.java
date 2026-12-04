@@ -177,7 +177,11 @@ public final class MediaControlHub {
         return (cur * 100 + max / 2) / max;
     }
 
-    private static MediaController resolveController(Context ctx, List<MediaController> list, String appQuery) {
+    /**
+     * 仅按明确指定的 appQuery 或 sSelectedPackage 精确匹配活跃 MediaController。
+     * 绝不在用户已明确指定目标软件时静默回退到其他正在播放的软件（避免选网易云却控酷狗）。
+     */
+    private static MediaController resolveController(Context ctx, List<MediaController> list, String appQuery, boolean allowAutoPick) {
         if (list.isEmpty()) return null;
 
         String q = (appQuery != null && !appQuery.trim().isEmpty()) ? appQuery.trim() : sSelectedPackage;
@@ -193,7 +197,11 @@ public final class MediaControlHub {
                     return mc;
                 }
             }
+            // 用户明确指定了目标软件，但该软件当前没有活跃 MediaSession：不回退到别的软件！
+            return null;
         }
+
+        if (!allowAutoPick) return null;
 
         for (MediaController mc : list) {
             if (isPlaying(mc)) {
@@ -206,12 +214,35 @@ public final class MediaControlHub {
         return first;
     }
 
+    private static void sendTargetedMediaKey(Context ctx, String pkg, int keyCode) {
+        long now = SystemClock.uptimeMillis();
+        Intent down = new Intent(Intent.ACTION_MEDIA_BUTTON);
+        down.setPackage(pkg);
+        down.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        ctx.sendBroadcast(down);
+
+        Intent up = new Intent(Intent.ACTION_MEDIA_BUTTON);
+        up.setPackage(pkg);
+        up.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+        ctx.sendBroadcast(up);
+    }
+
+    private static void pauseOtherPlayingControllers(List<MediaController> list, String keepPkg) {
+        for (MediaController mc : list) {
+            if (!mc.getPackageName().equals(keepPkg) && isPlaying(mc)) {
+                try {
+                    mc.getTransportControls().pause();
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
     public static JSONObject buildStatusJson(Context ctx) {
         JSONObject root = new JSONObject();
         try {
             boolean hasPerm = hasNotificationAccess(ctx);
             List<MediaController> list = getActiveControllers(ctx);
-            MediaController active = resolveController(ctx, list, null);
+            MediaController active = resolveController(ctx, list, null, true);
 
             JSONArray appsArr = new JSONArray();
             Map<String, JSONObject> merged = new LinkedHashMap<>();
@@ -328,7 +359,8 @@ public final class MediaControlHub {
             }
 
             List<MediaController> list = getActiveControllers(ctx);
-            MediaController target = resolveController(ctx, list, appQuery);
+            String requestedApp = (appQuery != null && !appQuery.trim().isEmpty()) ? appQuery.trim() : sSelectedPackage;
+            MediaController target = resolveController(ctx, list, appQuery, requestedApp == null || requestedApp.isEmpty());
 
             if ("select_app".equals(act)) {
                 if (target != null) {
@@ -360,19 +392,27 @@ public final class MediaControlHub {
                 String appName = getAppLabel(ctx, target.getPackageName());
                 switch (act) {
                     case "play":
+                        pauseOtherPlayingControllers(list, target.getPackageName());
                         tc.play();
                         break;
                     case "pause":
                         tc.pause();
                         break;
                     case "play_pause":
-                        if (isPlaying(target)) tc.pause(); else tc.play();
+                        if (isPlaying(target)) {
+                            tc.pause();
+                        } else {
+                            pauseOtherPlayingControllers(list, target.getPackageName());
+                            tc.play();
+                        }
                         break;
                     case "next":
+                        pauseOtherPlayingControllers(list, target.getPackageName());
                         tc.skipToNext();
                         break;
                     case "prev":
                     case "previous":
+                        pauseOtherPlayingControllers(list, target.getPackageName());
                         tc.skipToPrevious();
                         break;
                     default:
@@ -380,9 +420,40 @@ public final class MediaControlHub {
                         resp.put("error", "unsupported action: " + act);
                         return resp;
                 }
-                log("[" + appName + "] 执行: " + act);
+                log("[" + appName + "] 精确执行: " + act);
+            } else if (requestedApp != null && !requestedApp.isEmpty()) {
+                // 用户明确选了某个软件但尚未建立活跃 MediaSession：仅定向发给该包，绝不误控其他软件
+                String targetPkg = requestedApp;
+                String targetName = getAppLabel(ctx, targetPkg);
+                for (Map.Entry<String, String> e : getInstalledMusicApps(ctx).entrySet()) {
+                    String ql = requestedApp.toLowerCase(Locale.ROOT);
+                    if (e.getKey().equalsIgnoreCase(requestedApp)
+                            || e.getValue().toLowerCase(Locale.ROOT).contains(ql)) {
+                        targetPkg = e.getKey();
+                        targetName = e.getValue();
+                        break;
+                    }
+                }
+                int keyCode;
+                switch (act) {
+                    case "play": keyCode = KeyEvent.KEYCODE_MEDIA_PLAY; break;
+                    case "pause": keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE; break;
+                    case "play_pause": keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; break;
+                    case "next": keyCode = KeyEvent.KEYCODE_MEDIA_NEXT; break;
+                    case "prev":
+                    case "previous": keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS; break;
+                    default:
+                        resp.put("ok", false);
+                        resp.put("error", "unsupported action: " + act);
+                        return resp;
+                }
+                if (!"pause".equals(act)) {
+                    pauseOtherPlayingControllers(list, targetPkg);
+                }
+                sendTargetedMediaKey(ctx, targetPkg, keyCode);
+                log("[" + targetName + "] 无活跃会话，已发定向媒体键(" + act + ")；若未响应请先点一次播放激活会话");
             } else {
-                // Fallback to global Android media key
+                // 未指定任何软件时的全局兜底
                 switch (act) {
                     case "play":
                         dispatchGlobalMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PLAY);
