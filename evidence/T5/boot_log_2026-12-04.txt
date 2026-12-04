@@ -1,0 +1,15 @@
+# Huangshanpi SF32LB52-ULP Physical Verification Log (T5)
+# Captured At: 2026-12-04T12:59:14+08:00
+# Port: COM8, Baud: 1000000, 8N1
+
+=== MSH OUTPUT (version / pb_info / pb_net / free) ===
+stage       : ch13-power
+uptime      : 1572358 ms
+events done : 1680
+events drop : 0
+websocket : connected, state=0, tls=1
+session     : 8de495ea
+voice       : play 16000 Hz, loopback off
+chat        : IDLE
+mcp         : requests=54 responses=36 drop=0
+msh />msh />
