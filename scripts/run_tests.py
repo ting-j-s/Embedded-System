@@ -41,7 +41,7 @@ def main(argv):
     if not tests:
         print("没有找到 tests/test_*.c")
         return 1
-    srcs = sorted(str(p) for p in (ROOT / "src").glob("*.c"))
+    srcs = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "src").glob("*.c"))
     build = ROOT / "build"
     build.mkdir(exist_ok=True)
     ext = ".exe" if os.name == "nt" else ""
@@ -49,7 +49,8 @@ def main(argv):
     for t in tests:
         exe = build / (t.stem + ext)
         rel = str(t.relative_to(ROOT))  # 用相对路径，报错信息里的 __FILE__ 更短更易读
-        cmd = [cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Isrc", "-Itests", rel, *srcs, "-o", str(exe)]
+        exe_rel = str(exe.relative_to(ROOT))
+        cmd = [cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Isrc", "-Itests", rel, *srcs, "-o", exe_rel]
         print(f"=== {t.name} ===")
         cp = subprocess.run(cmd, cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace")
         if cp.returncode != 0:
