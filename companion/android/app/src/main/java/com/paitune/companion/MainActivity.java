@@ -169,8 +169,10 @@ public class MainActivity extends Activity {
     }
 
     private void runControl(String action, int val) {
-        MediaControlHub.executeControl(this, null, action, val);
-        refreshUi();
+        new Thread(() -> {
+            MediaControlHub.executeControl(this, null, action, val);
+            runOnUiThread(this::refreshUi);
+        }).start();
     }
 
     private void refreshUi() {

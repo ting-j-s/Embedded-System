@@ -227,14 +227,28 @@ public final class MediaControlHub {
         ctx.sendBroadcast(up);
     }
 
-    private static void pauseOtherPlayingControllers(List<MediaController> list, String keepPkg) {
+    /**
+     * 单源互斥规则：暂停除 keepPkg 外所有正在播放的媒体会话，返回实际暂停的数量。
+     */
+    private static int pauseOtherPlayingControllers(Context ctx, List<MediaController> list, String keepPkg) {
+        int paused = 0;
         for (MediaController mc : list) {
             if (!mc.getPackageName().equals(keepPkg) && isPlaying(mc)) {
                 try {
                     mc.getTransportControls().pause();
+                    paused++;
+                    log("单源互斥：已暂停原播放软件 [" + getAppLabel(ctx, mc.getPackageName()) + "]");
                 } catch (Exception ignored) {}
             }
         }
+        if (paused > 0) {
+            try {
+                Thread.sleep(150); // 等待旧进程释放 AudioFocus，避免双源叠加或抢焦点失败
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return paused;
     }
 
     public static JSONObject buildStatusJson(Context ctx) {
@@ -392,7 +406,7 @@ public final class MediaControlHub {
                 String appName = getAppLabel(ctx, target.getPackageName());
                 switch (act) {
                     case "play":
-                        pauseOtherPlayingControllers(list, target.getPackageName());
+                        pauseOtherPlayingControllers(ctx, list, target.getPackageName());
                         tc.play();
                         break;
                     case "pause":
@@ -402,17 +416,17 @@ public final class MediaControlHub {
                         if (isPlaying(target)) {
                             tc.pause();
                         } else {
-                            pauseOtherPlayingControllers(list, target.getPackageName());
+                            pauseOtherPlayingControllers(ctx, list, target.getPackageName());
                             tc.play();
                         }
                         break;
                     case "next":
-                        pauseOtherPlayingControllers(list, target.getPackageName());
+                        pauseOtherPlayingControllers(ctx, list, target.getPackageName());
                         tc.skipToNext();
                         break;
                     case "prev":
                     case "previous":
-                        pauseOtherPlayingControllers(list, target.getPackageName());
+                        pauseOtherPlayingControllers(ctx, list, target.getPackageName());
                         tc.skipToPrevious();
                         break;
                     default:
@@ -448,7 +462,7 @@ public final class MediaControlHub {
                         return resp;
                 }
                 if (!"pause".equals(act)) {
-                    pauseOtherPlayingControllers(list, targetPkg);
+                    pauseOtherPlayingControllers(ctx, list, targetPkg);
                 }
                 sendTargetedMediaKey(ctx, targetPkg, keyCode);
                 log("[" + targetName + "] 无活跃会话，已发定向媒体键(" + act + ")；若未响应请先点一次播放激活会话");
