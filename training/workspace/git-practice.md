@@ -1,0 +1,4 @@
+- type 表示本次改动的性质：新增功能用 feat，修缺陷用 fix，文档用 docs，测试用 test，硬件验证用 hw，杂项整理用 chore。
+- scope 表示受影响的模块或子系统，例如 filter、debounce、battery、prd、design、training、boot。
+- 选择原则：看这次提交“对外最核心改变了什么”，一次提交只做一件事，避免把多种 type 混在同一个 commit 中。
+- feat/fix/refactor/perf/test/hw 必须写全“背景/改动/验证/AI协作”，确保评审时能追溯因果与验证证据。
