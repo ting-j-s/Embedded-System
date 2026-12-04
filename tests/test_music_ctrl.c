@@ -44,6 +44,17 @@ static void test_parse_status_json_multi_apps(void)
 
     /* ok:false 应解析失败 */
     MU_EQ_INT(-1, music_parse_status_json("{\"ok\":false,\"error\":\"no app\"}", &st));
+
+    /* 回归测试：当 apps[] 在顶层 playing 之前出现时，不应被 apps[0].playing:false 遮蔽 */
+    const char *apps_first =
+        "{\"ok\":true,\"apps\":["
+        "{\"package\":\"com.netease.cloudmusic\",\"name\":\"网易云音乐\",\"playing\":false}"
+        "],\"selected_app\":\"com.netease.cloudmusic\",\"selected_name\":\"网易云音乐\","
+        "\"title\":\"七里香\",\"artist\":\"周杰伦\",\"playing\":true,\"volume\":50}";
+    MU_EQ_INT(0, music_parse_status_json(apps_first, &st));
+    MU_CHECK(st.playing == true);
+    MU_EQ_INT(50, st.volume);
+    MU_CHECK(strcmp(st.title, "七里香") == 0);
 }
 
 static void test_fsm_transitions_and_offline_recovery(void)

@@ -45,29 +45,53 @@ static int append_raw(char *dst, size_t dst_size, size_t *pos, const char *lit)
     return 0;
 }
 
-/* 在 [start, end) 范围内查找 "key": 值起始位置 */
+/* 在 [start, end) 范围内仅在当前对象层级查找 "key": 值起始位置（跳过嵌套的 {} 与 []） */
 static const char *find_key_val(const char *start, const char *end, const char *key)
 {
     if (start == NULL || key == NULL || end <= start) {
         return NULL;
     }
     size_t klen = strlen(key);
+    int depth = 0;
+    bool in_str = false;
     const char *p = start;
     while (p < end) {
-        const char *q = (const char *)memchr(p, '"', (size_t)(end - p));
-        if (q == NULL || q + 1U + klen >= end) {
-            return NULL;
-        }
-        if (memcmp(q + 1U, key, klen) == 0 && q[1U + klen] == '"') {
-            const char *c = q + 2U + klen;
-            while (c < end && (*c == ' ' || *c == '\t' || *c == '\r' || *c == '\n')) c++;
-            if (c < end && *c == ':') {
-                c++;
-                while (c < end && (*c == ' ' || *c == '\t' || *c == '\r' || *c == '\n')) c++;
-                return c;
+        char ch = *p;
+        if (in_str) {
+            if (ch == '\\' && p + 1 < end) {
+                p += 2;
+                continue;
             }
+            if (ch == '"') in_str = false;
+            p++;
+            continue;
         }
-        p = q + 1U;
+        if (ch == '{' || ch == '[') {
+            depth++;
+            p++;
+            continue;
+        }
+        if (ch == '}' || ch == ']') {
+            if (depth > 0) depth--;
+            p++;
+            continue;
+        }
+        if (ch == '"') {
+            if (depth <= 1 && p + 1U + klen < end
+                && memcmp(p + 1U, key, klen) == 0 && p[1U + klen] == '"') {
+                const char *c = p + 2U + klen;
+                while (c < end && (*c == ' ' || *c == '\t' || *c == '\r' || *c == '\n')) c++;
+                if (c < end && *c == ':') {
+                    c++;
+                    while (c < end && (*c == ' ' || *c == '\t' || *c == '\r' || *c == '\n')) c++;
+                    return c;
+                }
+            }
+            in_str = true;
+            p++;
+            continue;
+        }
+        p++;
     }
     return NULL;
 }
