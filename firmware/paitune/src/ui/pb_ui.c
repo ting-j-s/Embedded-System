@@ -206,49 +206,47 @@ static void build_screen(void)
     lv_obj_align(s_activation,LV_ALIGN_CENTER,0,-30);
     lv_obj_add_flag(s_activation,LV_OBJ_FLAG_HIDDEN);
 
-    /* 1. 目标听歌软件切换胶囊（24pt 大字 + 4px 字距，宽敞清晰） */
-    lv_obj_t *btn_app = make_music_btn(scr, "切换软件", s_font_24, 286, 52, 0x1F6FEB, 1, &s_music_app_lbl);
-    lv_obj_align(btn_app, LV_ALIGN_TOP_MID, 0, 38);
+    /* 1. 目标听歌软件切换胶囊（24pt 大字 + 4px 字距） */
+    lv_obj_t *btn_app = make_music_btn(scr, "切换软件", s_font_24, 286, 54, 0x1F6FEB, 1, &s_music_app_lbl);
+    lv_obj_align(btn_app, LV_ALIGN_TOP_MID, 0, 44);
 
-    /* 2. 当前曲目与播放状态/音量 */
+    /* 隐藏暂不展示的曲目标题行 */
     s_music_title_lbl = make_label(scr, s_font_24, 0xFFFFFF);
-    lv_obj_set_width(s_music_title_lbl, 300);
-    lv_label_set_long_mode(s_music_title_lbl, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
-    lv_obj_align(s_music_title_lbl, LV_ALIGN_TOP_MID, 0, 106);
-    lv_label_set_text(s_music_title_lbl, "等待同步手机...");
+    lv_obj_add_flag(s_music_title_lbl, LV_OBJ_FLAG_HIDDEN);
 
-    s_music_meta_lbl = make_label(scr, s_font_20, 0x58A6FF);
-    lv_obj_set_width(s_music_meta_lbl, 300);
+    /* 2. 仅显示音量（24pt 大字清晰居中） */
+    s_music_meta_lbl = make_label(scr, s_font_24, 0x58A6FF);
+    lv_obj_set_width(s_music_meta_lbl, 290);
     lv_label_set_long_mode(s_music_meta_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_align(s_music_meta_lbl, LV_ALIGN_TOP_MID, 0, 146);
-    lv_label_set_text(s_music_meta_lbl, "本地未连接");
+    lv_obj_align(s_music_meta_lbl, LV_ALIGN_TOP_MID, 0, 114);
+    lv_label_set_text(s_music_meta_lbl, "音量 --%");
 
     /* 3. 主播控行：大符号按钮 */
-    lv_obj_t *b_prev = make_music_btn(scr, LV_SYMBOL_PREV, LV_FONT_DEFAULT, 88, 68, 0x21262D, 2, RT_NULL);
-    lv_obj_align(b_prev, LV_ALIGN_TOP_MID, -100, 192);
+    lv_obj_t *b_prev = make_music_btn(scr, LV_SYMBOL_PREV, LV_FONT_DEFAULT, 88, 72, 0x21262D, 2, RT_NULL);
+    lv_obj_align(b_prev, LV_ALIGN_TOP_MID, -100, 166);
 
-    lv_obj_t *b_play = make_music_btn(scr, LV_SYMBOL_PLAY, LV_FONT_DEFAULT, 96, 68, 0x238636, 3, &s_music_play_lbl);
-    lv_obj_align(b_play, LV_ALIGN_TOP_MID, 0, 192);
+    lv_obj_t *b_play = make_music_btn(scr, LV_SYMBOL_PLAY, LV_FONT_DEFAULT, 96, 72, 0x238636, 3, &s_music_play_lbl);
+    lv_obj_align(b_play, LV_ALIGN_TOP_MID, 0, 166);
 
-    lv_obj_t *b_next = make_music_btn(scr, LV_SYMBOL_NEXT, LV_FONT_DEFAULT, 88, 68, 0x21262D, 4, RT_NULL);
-    lv_obj_align(b_next, LV_ALIGN_TOP_MID, 100, 192);
+    lv_obj_t *b_next = make_music_btn(scr, LV_SYMBOL_NEXT, LV_FONT_DEFAULT, 88, 72, 0x21262D, 4, RT_NULL);
+    lv_obj_align(b_next, LV_ALIGN_TOP_MID, 100, 166);
 
-    /* 4. 音量与同步行 */
-    lv_obj_t *b_vdn = make_music_btn(scr, "音 -", s_font_20, 88, 54, 0x30363D, 5, RT_NULL);
-    lv_obj_align(b_vdn, LV_ALIGN_TOP_MID, -100, 276);
+    /* 4. 音量与同步行：简洁 - / 同步 / + */
+    lv_obj_t *b_vdn = make_music_btn(scr, LV_SYMBOL_MINUS, LV_FONT_DEFAULT, 88, 56, 0x30363D, 5, RT_NULL);
+    lv_obj_align(b_vdn, LV_ALIGN_TOP_MID, -100, 256);
 
-    lv_obj_t *b_sync = make_music_btn(scr, "同步", s_font_20, 96, 54, 0x30363D, 6, RT_NULL);
-    lv_obj_align(b_sync, LV_ALIGN_TOP_MID, 0, 276);
+    lv_obj_t *b_sync = make_music_btn(scr, "同步", s_font_20, 96, 56, 0x30363D, 6, RT_NULL);
+    lv_obj_align(b_sync, LV_ALIGN_TOP_MID, 0, 256);
 
-    lv_obj_t *b_vup = make_music_btn(scr, "音 +", s_font_20, 88, 54, 0x30363D, 7, RT_NULL);
-    lv_obj_align(b_vup, LV_ALIGN_TOP_MID, 100, 276);
+    lv_obj_t *b_vup = make_music_btn(scr, LV_SYMBOL_PLUS, LV_FONT_DEFAULT, 88, 56, 0x30363D, 7, RT_NULL);
+    lv_obj_align(b_vup, LV_ALIGN_TOP_MID, 100, 256);
 
-    /* 5. 底部简洁语音提示区 */
+    /* 5. 底部简洁语音唤醒提示区 */
     s_chat=make_label(scr,s_font_20,0x8B949E);
-    lv_obj_set_size(s_chat,284,56);
+    lv_obj_set_size(s_chat,284,60);
     lv_label_set_long_mode(s_chat,LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_align(s_chat,LV_ALIGN_BOTTOM_MID,0,-24);
-    lv_label_set_text(s_chat,"按住 KEY2 语音控歌");
+    lv_obj_align(s_chat,LV_ALIGN_BOTTOM_MID,0,-26);
+    lv_label_set_text(s_chat,"喊“音乐派”唤醒，或按 KEY2");
 }
 
 static void apply_msg(ui_msg_t *msg)
@@ -315,12 +313,10 @@ static void apply_msg(ui_msg_t *msg)
             }
             if (s_music_meta_lbl) {
                 if (p->error_text[0]) {
-                    lv_label_set_text_fmt(s_music_meta_lbl, "请打开手机 PaiTune (%s)", p->state_str);
+                    lv_label_set_text(s_music_meta_lbl, "手机未连接");
                     lv_obj_set_style_text_color(s_music_meta_lbl, lv_color_hex(0xF85149), 0);
                 } else {
-                    lv_label_set_text_fmt(s_music_meta_lbl, "%s · 音量 %u%%",
-                                          p->playing ? "播放中" : "已暂停",
-                                          (unsigned int)p->volume);
+                    lv_label_set_text_fmt(s_music_meta_lbl, "音量 %u%%", (unsigned int)p->volume);
                     lv_obj_set_style_text_color(s_music_meta_lbl, lv_color_hex(0x58A6FF), 0);
                 }
             }
