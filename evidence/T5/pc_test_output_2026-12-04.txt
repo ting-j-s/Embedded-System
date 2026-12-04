@@ -1,0 +1,27 @@
+=== test_battery.c ===
+  [RUN ] test_exact_sample_points
+  [RUN ] test_piecewise_linear_interpolation_hand_calculated
+  [RUN ] test_out_of_range_clamping
+  [RUN ] test_invalid_curve_rejected_defensively
+  [RUN ] test_valid_custom_curve
+  30 项检查，0 项失败
+=== test_debounce.c ===
+  [RUN ] test_press_confirmed_after_threshold
+  [RUN ] test_short_glitch_is_ignored
+  [RUN ] test_bounce_then_stable_press
+  [RUN ] test_release_confirmed_after_threshold
+  [RUN ] test_threshold_zero_acts_as_one
+  [RUN ] test_full_press_release_cycle
+  22 项检查，0 项失败
+=== test_moving_avg.c ===
+  [RUN ] test_init_validation
+  [RUN ] test_window_not_full_averages_received_samples
+  [RUN ] test_window_slides_after_full
+  [RUN ] test_window_one_is_passthrough
+  [RUN ] test_negative_values_truncate_toward_zero
+  [RUN ] test_large_values_do_not_overflow
+  [RUN ] test_reset_clears_history
+  [RUN ] test_max_window_16_boundary
+  21 项检查，0 项失败
+
+单元测试：3 个文件通过，0 个失败

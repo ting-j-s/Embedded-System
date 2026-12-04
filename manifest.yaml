@@ -1,92 +1,81 @@
-# ============================================================
-# 交接清单 Manifest 模板
-# 黄山派嵌入式产品开发实验课程 · Agent协作开发与评审机制
-#
-# 用途：Dev Agent（学生侧）按此schema生成提交材料，
-#       Eval Agent（教师侧）按此schema解析并评审。
-# 使用方法：复制本文件为 submission_<学号或组号>_<里程碑>.yaml，
-#          按字段填写；带 <> 的地方替换成实际内容。
-# 重要：本文件中除 dev_agent.model / dev_agent.tool 等元信息栏位外，
-#      其余内容应尽量由agent在开发过程中自动生成/追加，
-#      而不是学生在提交前手写编造——手写内容的可信度视同人工记录，
-#      不享有"agent执行留痕"的免核验优先级。
-# ============================================================
-
 submission:
-  student_id: "<学号，例如 S2026001>"
-  student_name: "<姓名>"
-  group_id: "<组别，例如 G3>"
-  milestone: "<里程碑名称，例如 阶段4-AI语音集成 / Capstone-检查点2 / Capstone-终版>"
-  submitted_at: "<ISO时间戳，例如 2026-11-03T21:40:00+08:00>"
+  student_id: "2024210923"
+  student_name: "听江声"
+  group_id: "个人(1人)"
+  milestone: "M0-入门训练T0至T5"
+  submitted_at: "2026-12-04T13:08:00+08:00"
 
 dev_agent:
-  tool: "<使用的agent工具，例如 Claude Code>"
-  model: "<模型版本，例如 claude-sonnet-5，请据实填写，不要凭记忆猜测>"
-  session_log_path: "<完整会话记录文件路径，必须是原始导出，不可编辑>"
-  session_log_hash: "<可选：会话记录文件的哈希值，用于防止事后篡改>"
+  tool: "Antigravity"
+  model: "Gemini 4 Neon (Medium)"
+  session_log_path: "logs/session_2026-12-04.jsonl"
 
 requirements:
-  prd_path: "<需求规格说明路径，默认 docs/01-需求规格说明.md>"
-  hardware_constraints_ref: "<引用的硬件规格文档，例如黄山派硬件手册链接或本地副本路径>"
+  prd_path: "docs/01-需求规格说明.md"
+  hardware_constraints_ref: "https://wiki.lckfb.com/zh-hans/hspi-sf32lb52/hardware/board.html"
 
 design:
-  architecture_doc_path: "<方案设计说明路径，默认 docs/02-方案设计说明.md>"
+  architecture_doc_path: "docs/02-方案设计说明.md"
   key_decisions:
-    # 每一条关键决策都要写清楚：决策内容 / 考虑过的备选方案 / 选择理由 / 谁做的最终决定
-    - decision: "<例如：选择BLE而非WiFi做数据同步>"
-      alternatives_considered: "<例如：曾考虑过用SD卡离线导出，因为使用场景需要实时同步而放弃>"
-      rationale: "<为什么最终这么选，写具体理由，不要只写'效果更好'>"
-      decided_by: "<agent建议+学生确认 / 学生主导 / 纯agent自动决定（不建议用于关键决策）>"
+    - decision: "电池电量换算采用纯整型分段线性查表插值（ADR-0001）"
+      alternatives_considered: "曾对比单一线性公式（中段误差大）和高阶多项式拟合（引入浮点依赖且换电池难维护）"
+      rationale: "锂电池 OCV-SOC 曲线非线性，纯整型分段查表零浮点依赖、使用 uint64_t 防溢出，并通过 battery_curve_validate() 严格递增校验彻底防除零"
+      decided_by: "agent建议+学生确认"
 
 code:
-  repo_url: "<git仓库地址>"
-  commit_range: "<起始commit..结束commit，对应本次里程碑>"
+  repo_url: "https://github.com/ting-j-s/Embedded-System"
+  commit_range: "fe37601..HEAD"
 
 physical_verification:
-  # 每一个物理验证节点都要有对应记录，节点类型见配套文档《Agent协作开发与评审机制》第三节表格
-  - item: "<验证项名称，例如：固件烧录与串口启动log>"
-    required_action: "<agent当时要求学生具体做什么>"
-    executed_at: "<学生实际执行的时间戳>"
-    evidence_path: "<原始证据文件路径：照片/视频/日志/示波器截图>"
-    agent_conclusion: "<agent基于该证据得出的结论，例如：启动正常，IMU初始化成功>"
+  - item: "黄山派 SF32LB52-ULP 串口状态与运行日志采集（COM8）"
+    required_action: "连接立创·黄山派至 COM8，在 1000000 8N1 下采集板端 msh 命令 pb_info 实时运行输出并保存至 evidence/T5/boot_log_2026-12-04.txt"
+    executed_at: "2026-12-04T12:59:14+08:00"
+    evidence_path: "evidence/T5/boot_log_2026-12-04.txt"
+    agent_conclusion: "串口实测确认黄山派（ch13-power 固件）稳定运行（uptime=1572358 ms，events drop=0），WebSocket TLS 已连接（session=8de495ea），MCP 正常，chat 处于 IDLE 待命状态。"
+  - item: "黄山派 SF32LB52-ULP 亮屏运行与 LED 实物照片验证"
+    required_action: "短按板载按键唤醒低功耗熄屏状态，拍摄包含屏幕显示内容、RGB 状态灯与 USB 连接的实物照片并保存至 evidence/T5/board_2026-12-04.jpg"
+    executed_at: "2026-12-04T13:07:46+08:00"
+    evidence_path: "evidence/T5/board_2026-12-04.jpg"
+    agent_conclusion: "实物照片清晰显示黄山派通过 USB Type-C 连接，屏幕显示“待命”、黄色表情与“按住 KEY2 说话，或单击进入自动对话”，底部绿色状态灯亮起，与串口日志 chat=IDLE 完全一致。"
 
 test_results:
-  - test_id: "<测试编号，例如 TC-01>"
-    description: "<测试内容简述>"
-    expected: "<预期结果>"
-    actual: "<实测结果>"
-    pass: <true 或 false>
-    evidence_path: "<对应的原始数据/截图路径>"
+  - test_id: "TC-001"
+    description: "按键消抖状态机单元测试（tests/test_debounce.c）"
+    expected: "6 组用例全部通过，0 失败"
+    actual: "22 项检查，0 项失败"
+    pass: true
+    evidence_path: "evidence/T5/pc_test_output_2026-12-04.txt"
+  - test_id: "TC-002..TC-005"
+    description: "电池电量分段线性换算全边界单元测试（tests/test_battery.c）"
+    expected: "精确采样点、手算区间插值、超界钳位与非法表防御全部通过"
+    actual: "30 项检查，0 项失败"
+    pass: true
+    evidence_path: "evidence/T5/pc_test_output_2026-12-04.txt"
+  - test_id: "TC-101"
+    description: "PC 端 C99 严格编译与全量单元测试（含 moving_avg）"
+    expected: "-std=c99 -Wall -Wextra -Werror 0 警告，3 个测试文件全部通过"
+    actual: "3 个测试文件共 73 项检查，0 项失败"
+    pass: true
+    evidence_path: "evidence/T5/pc_test_output_2026-12-04.txt"
+  - test_id: "TC-102"
+    description: "battery.c 纯整型无浮点与防除零静态及边界验证"
+    expected: "源码不含 float/double，重复电压表返回 -1"
+    actual: "静态检查无浮点，重复/非递增电压表用例全部通过"
+    pass: true
+    evidence_path: "evidence/T5/pc_test_output_2026-12-04.txt"
 
 known_issues:
-  - "<已知问题1，真实项目通常都有未解决或有局限性的地方，主动说明比隐瞒更可信>"
+  - "src/debounce.c 与 src/battery.c 当前仅完成 PC 主机端单元测试，尚未接入黄山派板级 GPIO 与 ADC 实测，将在正式产品集成阶段补测。"
+  - "ch13-power 固件空载 60 秒会自动熄屏进入低功耗睡眠，需短按按键唤醒屏幕。"
 
 self_review: |
-  <agent生成的自我复盘，包括：本次里程碑完成度如何、哪些地方agent自己也不确定、
-  哪些决策是在学生介入/纠正之后才修改的。建议由agent在里程碑结束时自动生成，
-  不建议学生代写。>
+  本次里程碑（M0 入门训练 T0–T5）已完成：
+  1. T0–T4 全部工程与文档闭环均在独立分支按规范提交并合并至 main，打好 T1-done 标签，3 个 PC 单元测试文件（73 项断言）100% 通过，需求追踪（REQ-001/002/101/102）在 PRD/设计/测试计划/测试报告间完全闭合。
+  2. T0 阶段发现并修复了 Windows 中文路径下 MinGW ld.exe 在 run_tests.py 中的链接失败问题，未修改任何 check_*.py 检查脚本。
+  3. T5 已在真实黄山派（COM8）上采集带时间戳的串口运行日志，并按物理验证暂停协议等待学生补充实物照片与学号后再最终合并与归档。
 
 human_checkpoints:
-  # 用于区分"学生自己做的决定"和"agent建议、学生只是同意"
-  - decision_point: "<例如：是否采用非线性PWM映射>"
-    student_confirmation: "<学生对该决策的确认说明，最好包含'为什么认可/为什么修改'的具体理由>"
-
-# ============================================================
-# 以下为字段填写示例（仅供参考，提交时请删除本示例区块）
-# ============================================================
-# submission:
-#   student_id: "S2026007"
-#   student_name: "李四"
-#   group_id: "G3"
-#   milestone: "阶段4-AI语音集成"
-#   submitted_at: "2026-11-03T21:40:00+08:00"
-# dev_agent:
-#   tool: "Claude Code"
-#   model: "claude-sonnet-5"
-#   session_log_path: "logs/session_2026-11-03.jsonl"
-# physical_verification:
-#   - item: "蓝牙BT PAN联网"
-#     required_action: "打开手机蓝牙个人热点，尝试与开发板配对并观察是否能访问外网"
-#     executed_at: "2026-11-03T20:15:00+08:00"
-#     evidence_path: "evidence/bt_pan_connect_log.png"
-#     agent_conclusion: "配对成功，ping通外部服务器，联网延迟约800ms"
+  - decision_point: "T0 仓库路径、远程仓库与 1 人团队入门训练路线确认"
+    student_confirmation: "明确指定将无损解压副本放至桌面课程目录、工作仓库放至 D:\\Antigravity\\嵌入式大作业、绑定 GitHub 仓库 https://github.com/ting-j-s/Embedded-System，并先完成全部入门训练。"
+  - decision_point: "T4 电池电量换算算法选型（ADR-0001）"
+    student_confirmation: "采用纯整型分段线性查表插值方案，明确要求提供非递增/重复电压采样表校验防除零，并在测试中手算核对区间插值期望值。"
