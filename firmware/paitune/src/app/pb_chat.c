@@ -7,6 +7,8 @@
 #include "pb_voice.h"
 #include "pb_kws.h"
 #include "pb_ws.h"
+#include "pb_power.h"
+#include "pb_paitune.h"
 #include "pb_log.h"
 
 #ifdef PAIBOT_AEC_REALTIME
@@ -19,6 +21,21 @@ static pb_chat_fsm_t s_fsm;
 static char s_session[64];
 static bool s_request_active;
 static bool s_drop_stale_tts;
+static bool s_wake_verify;
+
+bool pb_chat_is_wake_verifying(void) { return s_wake_verify; }
+
+static bool is_xiaoyin_wake_word(const char *text)
+{
+    if (!text || !text[0]) return false;
+    static const char *const k_wake[] = {
+        "小音小音", "小音", "小英小英", "晓音", "小樱小樱"
+    };
+    for (size_t i = 0; i < sizeof(k_wake) / sizeof(k_wake[0]); i++) {
+        if (strstr(text, k_wake[i]) != NULL) return true;
+    }
+    return false;
+}
 
 static uint32_t now_ms(void)
 {
@@ -53,7 +70,8 @@ static void on_enter(pb_chat_state_t state, pb_chat_state_t from)
         pb_ui_set_emotion("neutral");
         pb_led_set_mode(PB_LED_OFF);
         if (from == PB_CHAT_CONNECTING)
-            pb_ui_set_chat("喊“音乐派”唤醒，或按 KEY2 说话", false);
+            pb_ui_set_chat("喊“小音小音”唤醒，或按 KEY2", false);
+        s_wake_verify = false;
         pb_kws_start();
         break;
     case PB_CHAT_LISTENING:
@@ -195,9 +213,29 @@ void pb_chat_on_server_msg(const pb_server_msg_t *msg)
             PB_LOGI("drop stt without active request");
             break;
         }
+        if (s_wake_verify)
+        {
+            s_wake_verify = false;
+            if (!is_xiaoyin_wake_word(msg->text))
+            {
+                PB_LOGI("wake rejected (need 小音小音): %s", msg->text ? msg->text : "");
+                feed(PB_CHAT_IN_TOGGLE); /* 静默中止并回到 IDLE 重新监听 */
+                break;
+            }
+            PB_LOGI("wake confirmed (小音小音): %s", msg->text);
+            pb_power_kick(); /* 确认喊了“小音小音”才亮屏 */
+            pb_ui_set_chat("已唤醒「小音小音」，进入对话...", false);
+        }
+        else
+        {
+            pb_power_kick();
+        }
         s_drop_stale_tts = false;
         if (msg->text && msg->text[0])
+        {
             pb_ui_set_chat(msg->text, true);
+            (void)pb_paitune_try_voice_text(msg->text);
+        }
         feed(PB_CHAT_IN_STT);
         break;
     case PB_MSG_LLM:
@@ -237,6 +275,7 @@ bool pb_chat_on_event(const pb_event_t *evt)
     case PB_EVT_KEY_LONG:
         if (evt->arg != PB_KEY2)
             return false;
+        s_wake_verify = false;
         if (s_fsm.state == PB_CHAT_CONNECTING)
         {
             pb_ui_set_chat("还没连上云端，请稍候", false);
@@ -252,6 +291,7 @@ bool pb_chat_on_event(const pb_event_t *evt)
     case PB_EVT_KEY_CLICK:
         if (evt->arg != PB_KEY2)
             return false;
+        s_wake_verify = false;
         if (s_fsm.state == PB_CHAT_CONNECTING)
         {
             pb_ui_set_chat("还没连上云端，请稍候", false);
@@ -273,10 +313,13 @@ bool pb_chat_on_event(const pb_event_t *evt)
         }
         return true;
     case PB_EVT_WAKE_WORD:
-        pb_ui_set_chat("已唤醒「音乐派」，请说出指令...", false);
-        if (s_session[0])
-            send_json(pb_protocol_build_listen(s_session, "detect", RT_NULL));
-        feed(PB_CHAT_IN_WAKE);
+        if (s_fsm.state == PB_CHAT_IDLE)
+        {
+            /* 静默进入 STT 校验：只有识别到“小音小音”才亮屏并进入正式 AI 对话 */
+            s_wake_verify = true;
+            PB_LOGI("kws candidate -> verifying '小音小音' via STT");
+            feed(PB_CHAT_IN_TOGGLE);
+        }
         return true;
     case PB_EVT_VAD_SPEECH_END:
         if (s_fsm.state == PB_CHAT_LISTENING)

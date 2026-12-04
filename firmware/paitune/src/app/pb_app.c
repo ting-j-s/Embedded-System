@@ -68,14 +68,13 @@ static void handle_ws_text(const char *text,uint32_t length)
         pb_chat_link_up(s_session_id);
         break;
     case PB_MSG_STT:
-        pb_power_kick();
-        (void)pb_paitune_try_voice_text(msg.text);
         pb_chat_on_server_msg(&msg);
         break;
     case PB_MSG_TTS:
     case PB_MSG_LLM:
     case PB_MSG_ALERT:
-        pb_power_kick();
+        if (!pb_chat_is_wake_verifying())
+            pb_power_kick();
         pb_chat_on_server_msg(&msg);
         break;
     case PB_MSG_MCP:
@@ -153,7 +152,7 @@ static void handle_event(const pb_event_t *evt)
         pb_chat_on_event(evt);
         break;
     case PB_EVT_WAKE_WORD:
-        pb_power_kick();
+        /* 不在此处提前亮屏，等 pb_chat 校验 STT 包含“小音小音”后再亮屏 */
         pb_chat_on_event(evt);
         break;
     default:
