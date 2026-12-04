@@ -53,7 +53,13 @@ public final class DeepSeekClient {
 
             JSONObject statusBefore = MediaControlHub.buildStatusJson(ctx);
             String sysPrompt = "你是 PaiTune 音乐控制助手。根据用户的自然语言指令，调用 control_music 工具控制手机听歌软件。"
-                    + "可以连续调用多次工具（例如先选软件再切歌并调音量）。"
+                    + "重要规则：\n"
+                    + "1. 系统只会执行你本轮返回的 tool_calls，不会进行第二轮对话，因此必须在本轮一次性发出所有需要的工具调用。\n"
+                    + "2. play/pause/next/prev 动作本身就支持传入 app 参数，并会自动切换目标软件、停播其他音乐软件并执行动作；"
+                    + "当用户说“切换到酷狗并播放”、“用网易云下一首”等组合需求时，请直接调用 control_music(app=\"目标包名\", action=\"play\"/\"next\"/\"prev\")，"
+                    + "不要只调用 select_app！仅当用户明确只切换软件不播放时才使用 select_app。\n"
+                    + "3. 优先使用当前手机状态 JSON 中 apps 列表里的准确 package 包名作为 app 参数（例如 com.kugou.android、com.netease.cloudmusic），"
+                    + "如果语音识别有谐音错别字（如“苦狗/库狗”指酷狗、“网抑云”指网易云），请自动纠正为对应包名。\n"
                     + "当前手机状态 JSON：" + statusBefore.toString();
 
             JSONObject body = new JSONObject();
@@ -126,6 +132,8 @@ public final class DeepSeekClient {
             JSONObject msg = apiJson.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
             JSONArray executed = new JSONArray();
 
+            String lastSelectedApp = "";
+            boolean hasPlaybackAction = false;
             if (msg.has("tool_calls")) {
                 JSONArray calls = msg.getJSONArray("tool_calls");
                 for (int i = 0; i < calls.length(); i++) {
@@ -136,9 +144,33 @@ public final class DeepSeekClient {
                         String app = args.optString("app", "");
                         String act = args.optString("action", "");
                         int val = args.optInt("value", 50);
+                        if (!app.isEmpty()) lastSelectedApp = app;
+                        if ("play".equals(act) || "pause".equals(act) || "play_pause".equals(act)
+                                || "next".equals(act) || "prev".equals(act) || "previous".equals(act)) {
+                            hasPlaybackAction = true;
+                        }
                         MediaControlHub.executeControl(ctx, app, act, val);
                         executed.put(args);
                     }
+                }
+            }
+
+            // 兜底：若模型仅返回了 select_app，但用户原话明确带有播放/切歌/暂停意图，自动补执行对应播控动作
+            if (!hasPlaybackAction && executed.length() > 0) {
+                String t = userText.trim().toLowerCase(java.util.Locale.ROOT);
+                String inferred = null;
+                if (t.contains("下一首") || t.contains("下一曲") || t.contains("切歌") || t.contains("换一首") || t.contains("next")) {
+                    inferred = "next";
+                } else if (t.contains("上一首") || t.contains("上一曲") || t.contains("prev")) {
+                    inferred = "prev";
+                } else if (t.contains("暂停") || t.contains("停止") || t.contains("停播") || t.contains("pause")) {
+                    inferred = "pause";
+                } else if (t.contains("播放") || t.contains("放歌") || t.contains("放音乐") || t.contains("听歌") || t.contains("play")) {
+                    inferred = "play";
+                }
+                if (inferred != null) {
+                    MediaControlHub.executeControl(ctx, lastSelectedApp, inferred, 50);
+                    executed.put(new JSONObject().put("app", lastSelectedApp).put("action", inferred).put("inferred", true));
                 }
             }
 
