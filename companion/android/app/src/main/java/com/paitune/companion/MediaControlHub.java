@@ -228,22 +228,31 @@ public final class MediaControlHub {
     }
 
     /**
-     * 单源互斥规则：暂停除 keepPkg 外所有正在播放的媒体会话，返回实际暂停的数量。
+     * 单源互斥规则（适配小米 HyperOS 等允许双音频并发的系统）：
+     * 对除 keepPkg 外的所有活跃媒体会话同时发送 TransportControls.pause() 与定向 MEDIA_PAUSE，
+     * 避免因 PlaybackState 延迟或系统允许双音源而导致两首歌同时播放。
      */
     private static int pauseOtherPlayingControllers(Context ctx, List<MediaController> list, String keepPkg) {
         int paused = 0;
         for (MediaController mc : list) {
-            if (!mc.getPackageName().equals(keepPkg) && isPlaying(mc)) {
+            String otherPkg = mc.getPackageName();
+            if (otherPkg.equals(keepPkg)) continue;
+            PlaybackState st = mc.getPlaybackState();
+            int state = (st != null) ? st.getState() : PlaybackState.STATE_NONE;
+            if (state != PlaybackState.STATE_PAUSED && state != PlaybackState.STATE_STOPPED) {
                 try {
                     mc.getTransportControls().pause();
-                    paused++;
-                    log("单源互斥：已暂停原播放软件 [" + getAppLabel(ctx, mc.getPackageName()) + "]");
                 } catch (Exception ignored) {}
+                try {
+                    sendTargetedMediaKey(ctx, otherPkg, KeyEvent.KEYCODE_MEDIA_PAUSE);
+                } catch (Exception ignored) {}
+                paused++;
+                log("单源互斥：已向 [" + getAppLabel(ctx, otherPkg) + "] 发送暂停(原状态=" + state + ")");
             }
         }
         if (paused > 0) {
             try {
-                Thread.sleep(150); // 等待旧进程释放 AudioFocus，避免双源叠加或抢焦点失败
+                Thread.sleep(250); // 等待旧进程彻底停播并释放音频焦点
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
@@ -378,19 +387,18 @@ public final class MediaControlHub {
 
             if ("select_app".equals(act)) {
                 if (target != null) {
-                    log("切换活跃目标软件: " + getAppLabel(ctx, target.getPackageName()));
+                    log("静默切换活跃目标软件: " + getAppLabel(ctx, target.getPackageName()));
                     JSONObject st = buildStatusJson(ctx);
                     st.put("executed", act);
                     return st;
                 }
-                // Try matching installed music apps & launching it
+                // 仅静默更新选中目标，不弹出/跳转音乐软件页面
                 String q = appQuery != null ? appQuery.trim().toLowerCase(Locale.ROOT) : "";
                 for (Map.Entry<String, String> e : getInstalledMusicApps(ctx).entrySet()) {
                     if (!q.isEmpty() && (e.getKey().toLowerCase(Locale.ROOT).contains(q)
                             || e.getValue().toLowerCase(Locale.ROOT).contains(q))) {
                         sSelectedPackage = e.getKey();
-                        launchApp(ctx, e.getKey());
-                        log("已选中并拉起已安装软件: " + e.getValue());
+                        log("已静默切换目标软件: " + e.getValue());
                         JSONObject st = buildStatusJson(ctx);
                         st.put("executed", act);
                         return st;

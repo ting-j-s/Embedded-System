@@ -208,12 +208,7 @@ public class MainActivity extends Activity {
                 Button b = makeBtn((isSel ? "★ " : "") + name + tag,
                         v -> {
                             MediaControlHub.setSelectedPackage(pkg);
-                            if (!sessActive) {
-                                MediaControlHub.launchApp(this, pkg);
-                                MediaControlHub.log("切换并拉起目标软件: " + name);
-                            } else {
-                                MediaControlHub.log("手动切换目标软件: " + name);
-                            }
+                            MediaControlHub.log("静默切换目标软件: " + name);
                             refreshUi();
                         });
                 appsContainer.addView(b);
