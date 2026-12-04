@@ -364,7 +364,7 @@ public final class MediaControlHub {
                 root.put("selected_name", getAppLabel(ctx, active.getPackageName()));
                 root.put("title", safeMeta(md, MediaMetadata.METADATA_KEY_TITLE));
                 root.put("artist", safeMeta(md, MediaMetadata.METADATA_KEY_ARTIST));
-                root.put("playing", isPlaying(active) || sysMusicActive);
+                root.put("playing", isPlaying(active));
             } else if (sSelectedPackage != null && !sSelectedPackage.isEmpty() && merged.containsKey(sSelectedPackage)) {
                 root.put("selected_app", sSelectedPackage);
                 root.put("selected_name", merged.get(sSelectedPackage).optString("name", sSelectedPackage));
@@ -563,16 +563,16 @@ public final class MediaControlHub {
             }
 
             JSONObject st = null;
-            int maxWaitMs = (expectedPlaying != null) ? 750 : 220;
+            int maxWaitMs = (expectedPlaying != null) ? 1000 : 220;
             int waited = 0;
             while (waited < maxWaitMs) {
                 try {
-                    Thread.sleep(75);
+                    Thread.sleep(80);
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                     break;
                 }
-                waited += 75;
+                waited += 80;
                 st = buildStatusJson(ctx);
                 if (expectedPlaying == null) {
                     if (waited >= 220) break;
