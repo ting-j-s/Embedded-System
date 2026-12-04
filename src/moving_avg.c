@@ -1,28 +1,49 @@
 /**
  * @file moving_avg.c
- * @brief 滑动平均滤波器 —— 【桩代码】等待实现（训练任务 T2）
- *
- * 当前所有函数都是占位实现，`python scripts/run_tests.py moving_avg` 会失败。
- * 请带着 agent 按 moving_avg.h 的行为约定与 tests/test_moving_avg.c 完成实现，
- * 并在开发日志中记录你与 agent 的协作过程。
+ * @brief 滑动平均滤波器实现（训练任务 T2）
  */
 #include "moving_avg.h"
+#include <stddef.h>
+#include <string.h>
 
 int mavg_init(mavg_t *f, uint8_t window)
 {
-    (void)f;
-    (void)window;
-    return -1; /* TODO: 实现 */
+    if (f == NULL || window == 0 || window > MAVG_MAX_WINDOW) {
+        return -1;
+    }
+    memset(f->buf, 0, sizeof(f->buf));
+    f->window = window;
+    f->count = 0;
+    f->idx = 0;
+    f->sum = 0;
+    return 0;
 }
 
 int32_t mavg_update(mavg_t *f, int32_t sample)
 {
-    (void)f;
-    (void)sample;
-    return 0; /* TODO: 实现 */
+    if (f == NULL || f->window == 0) {
+        return 0;
+    }
+    if (f->count < f->window) {
+        f->buf[f->idx] = sample;
+        f->sum += (int64_t)sample;
+        f->count++;
+    } else {
+        f->sum -= (int64_t)f->buf[f->idx];
+        f->buf[f->idx] = sample;
+        f->sum += (int64_t)sample;
+    }
+    f->idx = (uint8_t)((f->idx + 1U) % f->window);
+    return (int32_t)(f->sum / (int64_t)f->count);
 }
 
 void mavg_reset(mavg_t *f)
 {
-    (void)f; /* TODO: 实现 */
+    if (f == NULL) {
+        return;
+    }
+    memset(f->buf, 0, sizeof(f->buf));
+    f->count = 0;
+    f->idx = 0;
+    f->sum = 0;
 }
