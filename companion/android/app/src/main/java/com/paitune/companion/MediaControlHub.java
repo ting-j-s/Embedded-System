@@ -230,24 +230,38 @@ public final class MediaControlHub {
     }
 
     /**
-     * 强制停止其他正在播放的音乐进程（双通道保险）：
-     * 1) 对除 keepPkg 外的所有活跃 MediaController 无条件发送 pause() + 定向 KEYCODE_MEDIA_PAUSE；
-     * 2) 通过 AudioManager 短暂抢占 AUDIOFOCUS_GAIN（系统级强制下发 AUDIOFOCUS_LOSS 给所有播放器）再释放，
-     *    彻底杜绝两首歌同时播放。
+     * 强制停止其他正在播放的音乐进程（三通道保险）：
+     * 1) 对除 keepPkg 外的所有活跃 MediaController 发送 TransportControls.pause() + 定向 KEYCODE_MEDIA_PAUSE；
+     * 2) 对除 keepPkg 外的所有已安装常见听歌软件补发定向 KEYCODE_MEDIA_PAUSE（即使系统未上报其 MediaSession）；
+     * 3) 短暂抢占 AUDIOFOCUS_GAIN 触发系统 AUDIOFOCUS_LOSS 再释放。
      */
     private static void forceStopOtherPlayers(Context ctx, List<MediaController> list, String keepPkg) {
-        int count = 0;
+        int sessionPaused = 0;
+        java.util.Set<String> alreadySignaled = new java.util.HashSet<>();
         for (MediaController mc : list) {
             String otherPkg = mc.getPackageName();
             if (otherPkg.equals(keepPkg)) continue;
+            alreadySignaled.add(otherPkg);
             try {
                 mc.getTransportControls().pause();
             } catch (Exception ignored) {}
             try {
                 sendTargetedMediaKey(ctx, otherPkg, KeyEvent.KEYCODE_MEDIA_PAUSE);
             } catch (Exception ignored) {}
-            count++;
-            log("强制停播旧进程: [" + getAppLabel(ctx, otherPkg) + "]");
+            sessionPaused++;
+            log("强制停播活跃会话: [" + getAppLabel(ctx, otherPkg) + "]");
+        }
+
+        // 对其余已安装听歌软件也补发定向 PAUSE，防止系统未返回其会话导致漏停
+        for (Map.Entry<String, String> e : getInstalledMusicApps(ctx).entrySet()) {
+            String otherPkg = e.getKey();
+            if (otherPkg.equals(keepPkg) || alreadySignaled.contains(otherPkg)) continue;
+            try {
+                sendTargetedMediaKey(ctx, otherPkg, KeyEvent.KEYCODE_MEDIA_PAUSE);
+            } catch (Exception ignored) {}
+        }
+        if (sessionPaused == 0) {
+            log("活跃会话数=" + list.size() + "，已向其他已安装听歌软件广播定向 PAUSE");
         }
 
         // 系统级 AudioFocus 抢占：强制让所有非目标播放器收到 AUDIOFOCUS_LOSS 并立即停播
@@ -273,12 +287,6 @@ public final class MediaControlHub {
                     am.abandonAudioFocus(l);
                 }
             } catch (Exception ignored) {}
-        } else if (count > 0) {
-            try {
-                Thread.sleep(220);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
         }
     }
 
