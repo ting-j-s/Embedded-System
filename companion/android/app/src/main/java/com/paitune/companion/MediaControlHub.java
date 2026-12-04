@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
@@ -228,36 +230,56 @@ public final class MediaControlHub {
     }
 
     /**
-     * 单源互斥规则（适配小米 HyperOS 等允许双音频并发的系统）：
-     * 对除 keepPkg 外的所有活跃媒体会话同时发送 TransportControls.pause() 与定向 MEDIA_PAUSE，
-     * 避免因 PlaybackState 延迟或系统允许双音源而导致两首歌同时播放。
+     * 强制停止其他正在播放的音乐进程（双通道保险）：
+     * 1) 对除 keepPkg 外的所有活跃 MediaController 无条件发送 pause() + 定向 KEYCODE_MEDIA_PAUSE；
+     * 2) 通过 AudioManager 短暂抢占 AUDIOFOCUS_GAIN（系统级强制下发 AUDIOFOCUS_LOSS 给所有播放器）再释放，
+     *    彻底杜绝两首歌同时播放。
      */
-    private static int pauseOtherPlayingControllers(Context ctx, List<MediaController> list, String keepPkg) {
-        int paused = 0;
+    private static void forceStopOtherPlayers(Context ctx, List<MediaController> list, String keepPkg) {
+        int count = 0;
         for (MediaController mc : list) {
             String otherPkg = mc.getPackageName();
             if (otherPkg.equals(keepPkg)) continue;
-            PlaybackState st = mc.getPlaybackState();
-            int state = (st != null) ? st.getState() : PlaybackState.STATE_NONE;
-            if (state != PlaybackState.STATE_PAUSED && state != PlaybackState.STATE_STOPPED) {
-                try {
-                    mc.getTransportControls().pause();
-                } catch (Exception ignored) {}
-                try {
-                    sendTargetedMediaKey(ctx, otherPkg, KeyEvent.KEYCODE_MEDIA_PAUSE);
-                } catch (Exception ignored) {}
-                paused++;
-                log("单源互斥：已向 [" + getAppLabel(ctx, otherPkg) + "] 发送暂停(原状态=" + state + ")");
-            }
-        }
-        if (paused > 0) {
             try {
-                Thread.sleep(250); // 等待旧进程彻底停播并释放音频焦点
+                mc.getTransportControls().pause();
+            } catch (Exception ignored) {}
+            try {
+                sendTargetedMediaKey(ctx, otherPkg, KeyEvent.KEYCODE_MEDIA_PAUSE);
+            } catch (Exception ignored) {}
+            count++;
+            log("强制停播旧进程: [" + getAppLabel(ctx, otherPkg) + "]");
+        }
+
+        // 系统级 AudioFocus 抢占：强制让所有非目标播放器收到 AUDIOFOCUS_LOSS 并立即停播
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(attrs)
+                            .setOnAudioFocusChangeListener(focusChange -> {})
+                            .build();
+                    am.requestAudioFocus(req);
+                    Thread.sleep(220);
+                    am.abandonAudioFocusRequest(req);
+                } else {
+                    AudioManager.OnAudioFocusChangeListener l = focusChange -> {};
+                    am.requestAudioFocus(l, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+                    Thread.sleep(220);
+                    am.abandonAudioFocus(l);
+                }
+            } catch (Exception ignored) {}
+        } else if (count > 0) {
+            try {
+                Thread.sleep(220);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
         }
-        return paused;
     }
 
     public static JSONObject buildStatusJson(Context ctx) {
@@ -412,9 +434,13 @@ public final class MediaControlHub {
             if (target != null) {
                 MediaController.TransportControls tc = target.getTransportControls();
                 String appName = getAppLabel(ctx, target.getPackageName());
+                // 任何播放/暂停/上下首指令都先强制停掉其他音乐进程，确保单源互斥
+                if ("play".equals(act) || "pause".equals(act) || "play_pause".equals(act)
+                        || "next".equals(act) || "prev".equals(act) || "previous".equals(act)) {
+                    forceStopOtherPlayers(ctx, list, target.getPackageName());
+                }
                 switch (act) {
                     case "play":
-                        pauseOtherPlayingControllers(ctx, list, target.getPackageName());
                         tc.play();
                         break;
                     case "pause":
@@ -424,17 +450,14 @@ public final class MediaControlHub {
                         if (isPlaying(target)) {
                             tc.pause();
                         } else {
-                            pauseOtherPlayingControllers(ctx, list, target.getPackageName());
                             tc.play();
                         }
                         break;
                     case "next":
-                        pauseOtherPlayingControllers(ctx, list, target.getPackageName());
                         tc.skipToNext();
                         break;
                     case "prev":
                     case "previous":
-                        pauseOtherPlayingControllers(ctx, list, target.getPackageName());
                         tc.skipToPrevious();
                         break;
                     default:
@@ -469,11 +492,9 @@ public final class MediaControlHub {
                         resp.put("error", "unsupported action: " + act);
                         return resp;
                 }
-                if (!"pause".equals(act)) {
-                    pauseOtherPlayingControllers(ctx, list, targetPkg);
-                }
+                forceStopOtherPlayers(ctx, list, targetPkg);
                 sendTargetedMediaKey(ctx, targetPkg, keyCode);
-                log("[" + targetName + "] 无活跃会话，已发定向媒体键(" + act + ")；若未响应请先点一次播放激活会话");
+                log("[" + targetName + "] 无活跃会话，已强制停播旧进程并发送定向媒体键(" + act + ")");
             } else {
                 // 未指定任何软件时的全局兜底
                 switch (act) {
