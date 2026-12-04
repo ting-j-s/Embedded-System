@@ -72,6 +72,21 @@ static void test_reset_clears_history(void)
     MU_EQ_INT(6, mavg_update(&f, 6)); /* 复位后只含新样本 */
 }
 
+static void test_max_window_16_boundary(void)
+{
+    mavg_t f;
+    MU_EQ_INT(0, mavg_init(&f, MAVG_MAX_WINDOW));
+    /* 连续写入 1..16，和为 136，136 / 16 = 8 */
+    for (int i = 1; i <= MAVG_MAX_WINDOW; i++) {
+        int32_t avg = mavg_update(&f, i);
+        if (i == MAVG_MAX_WINDOW) {
+            MU_EQ_INT(8, avg);
+        }
+    }
+    /* 再写入 17，替换最旧样本 1，和为 152，152 / 16 = 9 */
+    MU_EQ_INT(9, mavg_update(&f, 17));
+}
+
 int main(void)
 {
     MU_RUN(test_init_validation);
@@ -81,5 +96,6 @@ int main(void)
     MU_RUN(test_negative_values_truncate_toward_zero);
     MU_RUN(test_large_values_do_not_overflow);
     MU_RUN(test_reset_clears_history);
+    MU_RUN(test_max_window_16_boundary);
     return MU_SUMMARY();
 }
