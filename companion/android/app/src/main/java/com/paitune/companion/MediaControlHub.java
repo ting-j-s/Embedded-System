@@ -336,25 +336,28 @@ public final class MediaControlHub {
             root.put("volume", getVolumePercent(ctx));
             root.put("apps", appsArr);
 
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            boolean sysMusicActive = (am != null && am.isMusicActive());
+
             if (active != null) {
                 MediaMetadata md = active.getMetadata();
                 root.put("selected_app", active.getPackageName());
                 root.put("selected_name", getAppLabel(ctx, active.getPackageName()));
                 root.put("title", safeMeta(md, MediaMetadata.METADATA_KEY_TITLE));
                 root.put("artist", safeMeta(md, MediaMetadata.METADATA_KEY_ARTIST));
-                root.put("playing", isPlaying(active));
+                root.put("playing", isPlaying(active) || sysMusicActive);
             } else if (sSelectedPackage != null && !sSelectedPackage.isEmpty() && merged.containsKey(sSelectedPackage)) {
                 root.put("selected_app", sSelectedPackage);
                 root.put("selected_name", merged.get(sSelectedPackage).optString("name", sSelectedPackage));
                 root.put("title", "");
                 root.put("artist", "");
-                root.put("playing", false);
+                root.put("playing", sysMusicActive);
             } else {
                 root.put("selected_app", "");
                 root.put("selected_name", "");
                 root.put("title", "");
                 root.put("artist", "");
-                root.put("playing", false);
+                root.put("playing", sysMusicActive);
             }
         } catch (Exception e) {
             try {
@@ -530,6 +533,11 @@ public final class MediaControlHub {
                 log("[系统媒体键兜底] 执行: " + act);
             }
 
+            try {
+                Thread.sleep(220); // 等待播放器更新 PlaybackState 与新曲目元数据后再回传状态
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
             JSONObject st = buildStatusJson(ctx);
             st.put("executed", act);
             return st;
