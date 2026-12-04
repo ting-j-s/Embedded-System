@@ -29,7 +29,8 @@ static bool is_xiaoyin_wake_word(const char *text)
 {
     if (!text || !text[0]) return false;
     static const char *const k_wake[] = {
-        "小音小音", "小音", "小英小英", "晓音", "小樱小樱"
+        "小音小音", "小音", "小英", "小樱", "晓音", "晓英", "晓樱",
+        "响音", "小银", "小影", "小尹", "小吟"
     };
     for (size_t i = 0; i < sizeof(k_wake) / sizeof(k_wake[0]); i++) {
         if (strstr(text, k_wake[i]) != NULL) return true;

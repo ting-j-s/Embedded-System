@@ -461,9 +461,11 @@ public final class MediaControlHub {
                 return resp;
             }
 
+            Boolean expectedPlaying = null;
             if (target != null) {
                 MediaController.TransportControls tc = target.getTransportControls();
                 String appName = getAppLabel(ctx, target.getPackageName());
+                boolean wasPlaying = isPlaying(target);
                 // 任何播放/暂停/上下首指令都先强制停掉其他音乐进程，确保单源互斥
                 if ("play".equals(act) || "pause".equals(act) || "play_pause".equals(act)
                         || "next".equals(act) || "prev".equals(act) || "previous".equals(act)) {
@@ -472,25 +474,31 @@ public final class MediaControlHub {
                 switch (act) {
                     case "play":
                         tc.play();
+                        expectedPlaying = Boolean.TRUE;
                         break;
                     case "pause":
                         tc.pause();
+                        expectedPlaying = Boolean.FALSE;
                         break;
                     case "play_pause":
-                        if (isPlaying(target)) {
+                        if (wasPlaying) {
                             tc.pause();
+                            expectedPlaying = Boolean.FALSE;
                         } else {
                             tc.play();
+                            expectedPlaying = Boolean.TRUE;
                         }
                         break;
                     case "next":
                         tc.skipToNext();
-                        if (!isPlaying(target)) tc.play();
+                        if (!wasPlaying) tc.play();
+                        expectedPlaying = Boolean.TRUE;
                         break;
                     case "prev":
                     case "previous":
                         tc.skipToPrevious();
-                        if (!isPlaying(target)) tc.play();
+                        if (!wasPlaying) tc.play();
+                        expectedPlaying = Boolean.TRUE;
                         break;
                     default:
                         resp.put("ok", false);
@@ -554,12 +562,25 @@ public final class MediaControlHub {
                 log("[系统媒体键兜底] 执行: " + act);
             }
 
-            try {
-                Thread.sleep(220); // 等待播放器更新 PlaybackState 与新曲目元数据后再回传状态
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
+            JSONObject st = null;
+            int maxWaitMs = (expectedPlaying != null) ? 750 : 220;
+            int waited = 0;
+            while (waited < maxWaitMs) {
+                try {
+                    Thread.sleep(75);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                waited += 75;
+                st = buildStatusJson(ctx);
+                if (expectedPlaying == null) {
+                    if (waited >= 220) break;
+                } else if (st.optBoolean("playing", false) == expectedPlaying.booleanValue()) {
+                    break;
+                }
             }
-            JSONObject st = buildStatusJson(ctx);
+            if (st == null) st = buildStatusJson(ctx);
             st.put("executed", act);
             return st;
         } catch (Exception e) {
