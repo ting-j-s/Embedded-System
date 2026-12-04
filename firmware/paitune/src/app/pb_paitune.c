@@ -1,0 +1,345 @@
+#define LOG_TAG "paitune"
+#include <rtthread.h>
+#include <finsh.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "mem_section.h"
+#include "pb_paitune.h"
+#include "pb_http.h"
+#include "pb_ui.h"
+#include "pb_power.h"
+#include "pb_log.h"
+
+#define PT_PORT         18080
+#define PT_STACK_SIZE   4096
+#define PT_THREAD_PRIO  16
+#define PT_MQ_LEN       6
+
+typedef enum {
+    PT_CMD_SYNC = 0,
+    PT_CMD_CTRL = 1,
+    PT_CMD_AI   = 2
+} pt_cmd_type_t;
+
+typedef struct {
+    uint8_t type;
+    int value;
+    char action[20];
+    char app[MUSIC_PKG_MAX];
+    char text[96];
+} pt_cmd_t;
+
+/* 栈、消息队列缓冲与静态状态全部放入 PSRAM (0x600xxxxx)，零内部 SRAM 堆占用 */
+L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_pt_psram)
+ALIGN(8) static uint8_t s_pt_stack[PT_STACK_SIZE] L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
+ALIGN(4) static uint8_t s_pt_mq_pool[(sizeof(pt_cmd_t) + sizeof(void *)) * PT_MQ_LEN] L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
+static music_fsm_t s_fsm L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
+L2_CACHE_NON_RET_BSS_SECT_END
+
+static struct rt_thread s_pt_thread;
+static struct rt_messagequeue s_pt_mq_obj;
+static rt_mq_t s_pt_mq;
+static rt_mutex_t s_pt_lock;
+static char s_host[32] = "192.168.44.1";
+
+static void push_ui_update(void)
+{
+    music_fsm_t snap;
+    pb_paitune_get_snapshot(&snap);
+    pb_ui_set_music(
+        snap.status.selected_name[0] ? snap.status.selected_name : "未选中听歌软件",
+        snap.status.title[0] ? snap.status.title : "等待同步曲目...",
+        snap.status.artist,
+        snap.status.playing,
+        snap.status.volume,
+        music_state_str(snap.state),
+        snap.last_error);
+}
+
+static void handle_cmd(const pt_cmd_t *cmd)
+{
+    char url[96];
+    char req_body[256];
+    char *resp = RT_NULL;
+    size_t resp_len = 0;
+    int code = -1;
+    rt_uint32_t t0 = rt_tick_get_millisecond();
+
+    if (cmd->type == PT_CMD_SYNC) {
+        rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+        int ok = music_fsm_begin_sync(&s_fsm);
+        rt_mutex_release(s_pt_lock);
+        if (ok != 0) {
+            push_ui_update();
+            return;
+        }
+        rt_snprintf(url, sizeof(url), "http://%s:%d/api/status", s_host, PT_PORT);
+        code = pb_http_get(url, &resp, &resp_len);
+    } else if (cmd->type == PT_CMD_CTRL) {
+        char target_app[MUSIC_PKG_MAX];
+        rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+        if (cmd->app[0]) {
+            rt_snprintf(target_app, sizeof(target_app), "%s", cmd->app);
+        } else {
+            rt_snprintf(target_app, sizeof(target_app), "%s", s_fsm.status.selected_app);
+        }
+        int ok = music_fsm_begin_send(&s_fsm);
+        rt_mutex_release(s_pt_lock);
+        if (ok != 0) {
+            return;
+        }
+        if (music_build_control_json(target_app, cmd->action, cmd->value, req_body, sizeof(req_body)) <= 0) {
+            rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+            music_fsm_on_response(&s_fsm, -2, NULL);
+            rt_mutex_release(s_pt_lock);
+            push_ui_update();
+            return;
+        }
+        rt_snprintf(url, sizeof(url), "http://%s:%d/api/control", s_host, PT_PORT);
+        code = pb_http_post_json(url, req_body, &resp, &resp_len);
+    } else if (cmd->type == PT_CMD_AI) {
+        rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+        int ok = music_fsm_begin_send(&s_fsm);
+        rt_mutex_release(s_pt_lock);
+        if (ok != 0) {
+            return;
+        }
+        if (music_build_ai_json(cmd->text, req_body, sizeof(req_body)) <= 0) {
+            rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+            music_fsm_on_response(&s_fsm, -2, NULL);
+            rt_mutex_release(s_pt_lock);
+            push_ui_update();
+            return;
+        }
+        pb_ui_set_chat("DeepSeek 正在解析音乐指令...", false);
+        rt_snprintf(url, sizeof(url), "http://%s:%d/api/ai", s_host, PT_PORT);
+        code = pb_http_post_json(url, req_body, &resp, &resp_len);
+    }
+
+    rt_uint32_t rtt = rt_tick_get_millisecond() - t0;
+    PB_LOGI("cmd=%u action=%s http=%d rtt=%u ms len=%u",
+            (unsigned)cmd->type, cmd->action, code, (unsigned)rtt, (unsigned)resp_len);
+
+    rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+    int rc = music_fsm_on_response(&s_fsm, code, resp);
+    rt_mutex_release(s_pt_lock);
+
+    if (cmd->type == PT_CMD_AI) {
+        if (rc == 0) {
+            pb_ui_set_chat("DeepSeek 已执行手机音乐指令", false);
+        } else {
+            pb_ui_set_chat("DeepSeek 执行失败，请检查手机端配置", false);
+        }
+    }
+
+    if (resp) {
+        rt_free(resp);
+    }
+    push_ui_update();
+}
+
+static void pt_thread_entry(void *param)
+{
+    (void)param;
+    pt_cmd_t cmd;
+    PB_LOGI("paitune worker started (host=%s:%d)", s_host, PT_PORT);
+    while (1) {
+        if (rt_mq_recv(s_pt_mq, &cmd, sizeof(cmd), RT_WAITING_FOREVER) == RT_EOK) {
+            handle_cmd(&cmd);
+        }
+    }
+}
+
+rt_err_t pb_paitune_init(void)
+{
+    if (s_pt_mq) return RT_EOK;
+    s_pt_lock = rt_mutex_create("pt_lock", RT_IPC_FLAG_PRIO);
+    if (!s_pt_lock) return -RT_ENOMEM;
+    music_fsm_init(&s_fsm);
+
+    if (rt_mq_init(&s_pt_mq_obj, "pt_mq", s_pt_mq_pool, sizeof(pt_cmd_t),
+                   sizeof(s_pt_mq_pool), RT_IPC_FLAG_FIFO) != RT_EOK) {
+        return -RT_ENOMEM;
+    }
+    s_pt_mq = &s_pt_mq_obj;
+
+    rt_err_t rc = rt_thread_init(&s_pt_thread, "pt_net", pt_thread_entry, RT_NULL,
+                                 s_pt_stack, sizeof(s_pt_stack), PT_THREAD_PRIO, 10);
+    if (rc != RT_EOK) return rc;
+    rt_thread_startup(&s_pt_thread);
+    return RT_EOK;
+}
+
+void pb_paitune_on_net(bool up, uint32_t ipv4_addr)
+{
+    if (!s_pt_lock) return;
+    rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+    if (up && ipv4_addr != 0U) {
+        unsigned a = (unsigned)(ipv4_addr & 0xFFU);
+        unsigned b = (unsigned)((ipv4_addr >> 8) & 0xFFU);
+        unsigned c = (unsigned)((ipv4_addr >> 16) & 0xFFU);
+        rt_snprintf(s_host, sizeof(s_host), "%u.%u.%u.1", a, b, c);
+        PB_LOGI("auto phone gateway host=%s:%d", s_host, PT_PORT);
+    }
+    music_fsm_on_net(&s_fsm, up);
+    rt_mutex_release(s_pt_lock);
+    push_ui_update();
+    if (up) {
+        pb_paitune_sync();
+    }
+}
+
+void pb_paitune_sync(void)
+{
+    if (!s_pt_mq) return;
+    pt_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = PT_CMD_SYNC;
+    rt_snprintf(cmd.action, sizeof(cmd.action), "status");
+    (void)rt_mq_send(s_pt_mq, &cmd, sizeof(cmd));
+}
+
+void pb_paitune_control(const char *action, const char *app, int value)
+{
+    if (!s_pt_mq || !action || !action[0]) return;
+    pb_power_kick();
+    pt_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = PT_CMD_CTRL;
+    cmd.value = value;
+    rt_snprintf(cmd.action, sizeof(cmd.action), "%s", action);
+    if (app && app[0]) {
+        rt_snprintf(cmd.app, sizeof(cmd.app), "%s", app);
+    }
+    if (rt_mq_send(s_pt_mq, &cmd, sizeof(cmd)) != RT_EOK) {
+        PB_LOGW("pt_mq full, drop control %s", action);
+    }
+}
+
+void pb_paitune_cycle_app(void)
+{
+    if (!s_pt_lock) return;
+    pb_power_kick();
+    char next_pkg[MUSIC_PKG_MAX];
+    next_pkg[0] = '\0';
+    rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+    const char *pkg = music_fsm_cycle_app(&s_fsm);
+    if (pkg) {
+        rt_snprintf(next_pkg, sizeof(next_pkg), "%s", pkg);
+    }
+    rt_mutex_release(s_pt_lock);
+
+    if (next_pkg[0]) {
+        push_ui_update();
+        pb_paitune_control("select_app", next_pkg, 0);
+    } else {
+        pb_paitune_sync();
+    }
+}
+
+void pb_paitune_ai(const char *text)
+{
+    if (!s_pt_mq || !text || !text[0]) return;
+    pb_power_kick();
+    pt_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = PT_CMD_AI;
+    rt_snprintf(cmd.action, sizeof(cmd.action), "ai");
+    rt_snprintf(cmd.text, sizeof(cmd.text), "%s", text);
+    (void)rt_mq_send(s_pt_mq, &cmd, sizeof(cmd));
+}
+
+bool pb_paitune_try_voice_text(const char *stt_text)
+{
+    if (!stt_text || !stt_text[0]) return false;
+    static const char *const k_words[] = {
+        "音乐", "歌", "播放", "暂停", "停播", "下一首", "上一首", "切歌",
+        "音量", "声音", "大声", "小声", "网易云", "酷狗", "QQ", "汽水", "酷我"
+    };
+    for (size_t i = 0; i < sizeof(k_words) / sizeof(k_words[0]); i++) {
+        if (strstr(stt_text, k_words[i]) != NULL) {
+            PB_LOGI("voice music intent matched -> DeepSeek: %s", stt_text);
+            pb_paitune_ai(stt_text);
+            return true;
+        }
+    }
+    return false;
+}
+
+void pb_paitune_get_snapshot(music_fsm_t *out)
+{
+    if (!out || !s_pt_lock) return;
+    rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+    *out = s_fsm;
+    rt_mutex_release(s_pt_lock);
+}
+
+/* ==================== MSH 调试与验收命令 ==================== */
+static int cmd_pt_status(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    pb_paitune_sync();
+    rt_thread_mdelay(400);
+    music_fsm_t snap;
+    pb_paitune_get_snapshot(&snap);
+    rt_kprintf("host=%s:%d state=%s playing=%d vol=%u%% err=%s\n",
+               s_host, PT_PORT, music_state_str(snap.state),
+               snap.status.playing ? 1 : 0, (unsigned)snap.status.volume,
+               snap.last_error);
+    rt_kprintf("selected=%s (%s) title=%s artist=%s apps=%u\n",
+               snap.status.selected_name, snap.status.selected_app,
+               snap.status.title, snap.status.artist, (unsigned)snap.status.app_count);
+    for (uint8_t i = 0; i < snap.status.app_count; i++) {
+        rt_kprintf("  [%u] %s (%s) playing=%d\n", (unsigned)i,
+                   snap.status.apps[i].name, snap.status.apps[i].package,
+                   snap.status.apps[i].playing ? 1 : 0);
+    }
+    return 0;
+}
+MSH_CMD_EXPORT_ALIAS(cmd_pt_status, pt_status, sync and show PaiTune music status);
+
+static int cmd_pt_ctrl(int argc, char **argv)
+{
+    if (argc < 2) {
+        rt_kprintf("usage: pt_ctrl <play|pause|play_pause|next|prev|vol_up|vol_down|vol_set|select_app> [app] [val]\n");
+        return -RT_EINVAL;
+    }
+    const char *app = (argc >= 3 && strcmp(argv[2], "-") != 0) ? argv[2] : NULL;
+    int val = (argc >= 4) ? atoi(argv[3]) : 50;
+    pb_paitune_control(argv[1], app, val);
+    return 0;
+}
+MSH_CMD_EXPORT_ALIAS(cmd_pt_ctrl, pt_ctrl, send PaiTune music control command);
+
+static int cmd_pt_ai(int argc, char **argv)
+{
+    if (argc < 2) {
+        rt_kprintf("usage: pt_ai <natural language instruction>\n");
+        return -RT_EINVAL;
+    }
+    char buf[128];
+    size_t pos = 0;
+    buf[0] = '\0';
+    for (int i = 1; i < argc && pos + 2 < sizeof(buf); i++) {
+        if (i > 1) buf[pos++] = ' ';
+        int n = rt_snprintf(buf + pos, sizeof(buf) - pos, "%s", argv[i]);
+        if (n > 0) pos += (size_t)n;
+    }
+    pb_paitune_ai(buf);
+    return 0;
+}
+MSH_CMD_EXPORT_ALIAS(cmd_pt_ai, pt_ai, send natural language music instruction to DeepSeek);
+
+static int cmd_pt_host(int argc, char **argv)
+{
+    if (argc == 2) {
+        rt_snprintf(s_host, sizeof(s_host), "%s", argv[1]);
+        rt_kprintf("PaiTune host set to %s:%d\n", s_host, PT_PORT);
+        pb_paitune_sync();
+    } else {
+        rt_kprintf("PaiTune host = %s:%d\n", s_host, PT_PORT);
+    }
+    return 0;
+}
+MSH_CMD_EXPORT_ALIAS(cmd_pt_host, pt_host, get or set Android companion IP);
