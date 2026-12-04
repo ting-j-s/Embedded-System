@@ -14,6 +14,7 @@
 #include "pb_ui.h"
 #include "pb_ui_face.h"
 #include "pb_paitune.h"
+#include "mem_section.h"
 
 #define UI_MAX_IDLE_MS 30
 #define UI_QUEUE_LEN 32
@@ -381,15 +382,20 @@ failed:
     { rt_free(msg.text); note_drop(); }
 }
 
+L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_ui_psram)
+ALIGN(8) static uint8_t s_ui_stack[PAIBOT_UI_THREAD_STACK_SIZE] L2_CACHE_NON_RET_BSS_SECT(pb_ui_psram);
+L2_CACHE_NON_RET_BSS_SECT_END
+static struct rt_thread s_ui_thread;
+
 rt_err_t pb_ui_init(void)
 {
     if (s_ui_mq) return -RT_ERROR;
     s_ui_mq=rt_mq_create("pb_uiq",sizeof(ui_msg_t),UI_QUEUE_LEN,RT_IPC_FLAG_FIFO);
     if (!s_ui_mq) return -RT_ENOMEM;
-    rt_thread_t thread=rt_thread_create("pb_ui",ui_thread_entry,RT_NULL,
-        PAIBOT_UI_THREAD_STACK_SIZE,PAIBOT_UI_THREAD_PRIORITY,10);
-    if (!thread) { rt_mq_delete(s_ui_mq); s_ui_mq=RT_NULL; return -RT_ENOMEM; }
-    return rt_thread_startup(thread);
+    rt_err_t rc = rt_thread_init(&s_ui_thread,"pb_ui",ui_thread_entry,RT_NULL,
+        s_ui_stack,sizeof(s_ui_stack),PAIBOT_UI_THREAD_PRIORITY,10);
+    if (rc != RT_EOK) { rt_mq_delete(s_ui_mq); s_ui_mq=RT_NULL; return rc; }
+    return rt_thread_startup(&s_ui_thread);
 }
 
 static char *join_args(int argc,char **argv)

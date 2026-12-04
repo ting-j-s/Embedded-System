@@ -127,7 +127,7 @@ static void handle_event(const pb_event_t *evt)
     {
         static uint32_t s_pt_sync_div = 0;
         pb_chat_on_event(evt);
-        if (pb_net_is_up() && (++s_pt_sync_div % 15U) == 0U) {
+        if (pb_net_is_up() && pb_chat_state() <= PB_CHAT_IDLE && (++s_pt_sync_div % 30U) == 0U) {
             pb_paitune_sync();
         }
         if (s_wait_hello && (rt_tick_get()-s_hello_tick)>rt_tick_from_millisecond(HELLO_TIMEOUT_MS))

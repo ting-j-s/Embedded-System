@@ -234,7 +234,14 @@ void pb_chat_on_server_msg(const pb_server_msg_t *msg)
         if (msg->text && msg->text[0])
         {
             pb_ui_set_chat(msg->text, true);
-            (void)pb_paitune_try_voice_text(msg->text);
+            if (pb_paitune_try_voice_text(msg->text))
+            {
+                /* 音乐指令独占交给手机端 DeepSeek，立即中止小智云端后续推理与 TTS 播报 */
+                PB_LOGI("music intent intercepted -> abort Xiaozhi TTS, handled by DeepSeek");
+                s_drop_stale_tts = true;
+                feed(PB_CHAT_IN_TOGGLE);
+                break;
+            }
         }
         feed(PB_CHAT_IN_STT);
         break;
