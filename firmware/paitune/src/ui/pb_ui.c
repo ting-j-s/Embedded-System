@@ -249,12 +249,17 @@ static void poll_touch_gesture_cb(lv_timer_t *t)
                 pb_power_sleep_now();
             }
         } else {
-            /* 息屏态：上滑亮屏；轻点计次（双击下一首，三击上一首） */
+            /* 息屏态：上滑亮屏；下滑静默暂停/继续；轻点计次（双击下一首，三击上一首） */
             if (dy <= -50 && ady > adx) {
                 s_sleep_taps = 0;
                 if (s_tap_timer) lv_timer_pause(s_tap_timer);
                 PB_LOGI("swipe up (dy=%d) -> wake", (int)dy);
                 pb_power_kick();
+            } else if (dy >= 50 && ady > adx) {
+                s_sleep_taps = 0;
+                if (s_tap_timer) lv_timer_pause(s_tap_timer);
+                PB_LOGI("sleep swipe-down (dy=%d) -> play_pause", (int)dy);
+                pb_paitune_control_silent("play_pause", RT_NULL, 0);
             } else if (adx < 40 && ady < 40) {
                 if (s_sleep_taps < 5) s_sleep_taps++;
                 if (s_tap_timer) {
