@@ -25,12 +25,31 @@ static bool s_wake_verify;
 
 bool pb_chat_is_wake_verifying(void) { return s_wake_verify; }
 
-static bool is_xiaoyin_wake_word(const char *text)
+static bool contains_ci(const char *haystack, const char *needle)
+{
+    if (!haystack || !needle || !needle[0]) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = haystack; *p; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i]) {
+            char a = p[i];
+            char b = needle[i];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+            if (a != b) break;
+            i++;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+static bool is_singer_wake_word(const char *text)
 {
     if (!text || !text[0]) return false;
+    if (contains_ci(text, "singer") || contains_ci(text, "sing")) return true;
     static const char *const k_wake[] = {
-        "小音小音", "小音", "小英", "小樱", "晓音", "晓英", "晓樱",
-        "响音", "小银", "小影", "小尹", "小吟"
+        "辛格", "森格", "森哥", "星格", "欣格"
     };
     for (size_t i = 0; i < sizeof(k_wake) / sizeof(k_wake[0]); i++) {
         if (strstr(text, k_wake[i]) != NULL) return true;
@@ -71,7 +90,7 @@ static void on_enter(pb_chat_state_t state, pb_chat_state_t from)
         pb_ui_set_emotion("neutral");
         pb_led_set_mode(PB_LED_OFF);
         if (from == PB_CHAT_CONNECTING)
-            pb_ui_set_chat("喊“小音小音”唤醒，或按 KEY2", false);
+            pb_ui_set_chat("喊“singer”唤醒，或左滑看歌单", false);
         s_wake_verify = false;
         pb_kws_start();
         break;
@@ -228,15 +247,15 @@ void pb_chat_on_server_msg(const pb_server_msg_t *msg)
         if (s_wake_verify)
         {
             s_wake_verify = false;
-            if (!is_xiaoyin_wake_word(msg->text))
+            if (!is_singer_wake_word(msg->text))
             {
-                PB_LOGI("wake rejected (need 小音小音): %s", msg->text ? msg->text : "");
+                PB_LOGI("wake rejected (need singer): %s", msg->text ? msg->text : "");
                 feed(PB_CHAT_IN_TOGGLE); /* 静默中止并回到 IDLE 重新监听 */
                 break;
             }
-            PB_LOGI("wake confirmed (小音小音): %s", msg->text);
-            pb_power_kick(); /* 确认喊了“小音小音”才亮屏 */
-            pb_ui_set_chat("已唤醒「小音小音」，进入对话...", false);
+            PB_LOGI("wake confirmed (singer): %s", msg->text);
+            pb_power_kick(); /* 确认喊了“singer”才亮屏 */
+            pb_ui_set_chat("已唤醒「singer」，进入对话...", false);
         }
         else
         {
@@ -328,7 +347,7 @@ bool pb_chat_on_event(const pb_event_t *evt)
         {
             /* 静默进入 STT 校验：只有识别到“小音小音”才亮屏并进入正式 AI 对话 */
             s_wake_verify = true;
-            PB_LOGI("kws candidate -> verifying '小音小音' via STT");
+            PB_LOGI("kws candidate -> verifying 'singer' via STT");
             feed(PB_CHAT_IN_TOGGLE);
         }
         return true;

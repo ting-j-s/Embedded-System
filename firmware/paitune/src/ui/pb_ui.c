@@ -424,7 +424,7 @@ static void build_screen(void)
     lv_obj_set_size(s_chat,284,60);
     lv_label_set_long_mode(s_chat,LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_chat,LV_ALIGN_BOTTOM_MID,0,-26);
-    lv_label_set_text(s_chat,"喊“小音小音”唤醒，或左滑看歌单");
+    lv_label_set_text(s_chat,"喊“singer”唤醒，或左滑看歌单");
 
     /* ==================== 第 2 页：左滑歌曲列表页 ==================== */
     s_q_header_lbl = make_label(s_tile_list, s_font_20, 0x58A6FF);
