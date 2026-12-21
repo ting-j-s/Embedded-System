@@ -41,7 +41,6 @@ static lv_obj_t *s_q_header_lbl, *s_q_now_lbl, *s_q_list_box, *s_q_empty_lbl;
 static lv_obj_t *s_q_row_btns[UI_MAX_Q_ROWS];
 static lv_obj_t *s_q_row_lbls[UI_MAX_Q_ROWS];
 static bool s_sleeping;
-static unsigned int s_saved_bright = 50;
 static lv_indev_t *s_touch_indev;
 static lv_point_t s_press_pt, s_last_pt;
 static bool s_was_pressed;
@@ -606,24 +605,16 @@ static void apply_msg(ui_msg_t *msg)
     case UI_MSG_SCREEN:
     {
         bool on = (msg->flag != 0);
-        rt_device_t lcd = rt_device_find("lcd");
         if (!on) {
-            if (s_bright > 0) s_saved_bright = s_bright;
             s_sleeping = true;
             s_sleep_taps = 0;
             if (s_tap_timer) lv_timer_pause(s_tap_timer);
             if (s_sleep_overlay) lv_obj_remove_flag(s_sleep_overlay, LV_OBJ_FLAG_HIDDEN);
-            uint8_t zero = 0;
-            if (lcd) rt_device_control(lcd, RTGRAPHIC_CTRL_SET_BRIGHTNESS, &zero);
-            s_bright = 0;
         } else {
             s_sleeping = false;
             s_sleep_taps = 0;
             if (s_tap_timer) lv_timer_pause(s_tap_timer);
             if (s_sleep_overlay) lv_obj_add_flag(s_sleep_overlay, LV_OBJ_FLAG_HIDDEN);
-            uint8_t pct = (uint8_t)(s_saved_bright > 0 ? s_saved_bright : 50);
-            if (lcd) rt_device_control(lcd, RTGRAPHIC_CTRL_SET_BRIGHTNESS, &pct);
-            s_bright = pct;
         }
         break;
     }
