@@ -122,11 +122,37 @@ static void test_parse_ai_nested_status_json(void)
     MU_EQ_INT(2, (int)st.app_count);
 }
 
+static void test_parse_queue_json_and_build_play(void)
+{
+    const char *q_json =
+        "{\"ok\":true,\"selected_name\":\"网易云音乐\",\"title\":\"一枕槐安\",\"artist\":\"陈默之\","
+        "\"playing\":true,\"source\":\"queue\",\"items\":["
+        "{\"id\":101,\"title\":\"一枕槐安\",\"artist\":\"陈默之\"},"
+        "{\"id\":205,\"title\":\"晴天\",\"artist\":\"周杰伦\"}"
+        "]}";
+
+    music_queue_t q;
+    MU_EQ_INT(0, music_parse_queue_json(q_json, &q));
+    MU_CHECK(q.is_real_queue == true);
+    MU_CHECK(q.playing == true);
+    MU_CHECK(strcmp(q.app_name, "网易云音乐") == 0);
+    MU_EQ_INT(2, (int)q.count);
+    MU_CHECK(q.items[0].id == 101);
+    MU_CHECK(strcmp(q.items[1].title, "晴天") == 0);
+    MU_CHECK(q.items[1].id == 205);
+
+    char req[160];
+    MU_CHECK(music_build_queue_play_json("com.netease.cloudmusic", 205, req, sizeof(req)) > 0);
+    MU_CHECK(strcmp(req, "{\"app\":\"com.netease.cloudmusic\",\"action\":\"play_queue_item\",\"queue_id\":205}") == 0);
+    MU_EQ_INT(-1, music_build_queue_play_json("app", -1, req, sizeof(req)));
+}
+
 int main(void)
 {
     MU_RUN(test_build_control_and_ai_json);
     MU_RUN(test_parse_status_json_multi_apps);
     MU_RUN(test_fsm_transitions_and_offline_recovery);
     MU_RUN(test_parse_ai_nested_status_json);
+    MU_RUN(test_parse_queue_json_and_build_play);
     return MU_SUMMARY();
 }

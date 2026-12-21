@@ -16,10 +16,13 @@
 #include <stdint.h>
 
 #define MUSIC_MAX_APPS      6U
+#define MUSIC_MAX_QUEUE     12U
 #define MUSIC_PKG_MAX       64U
 #define MUSIC_NAME_MAX      48U
 #define MUSIC_TITLE_MAX     96U
 #define MUSIC_ARTIST_MAX    64U
+#define MUSIC_Q_TITLE_MAX   64U
+#define MUSIC_Q_ARTIST_MAX  48U
 #define MUSIC_ERR_MAX       64U
 #define MUSIC_OFFLINE_LIMIT 3U
 
@@ -92,6 +95,28 @@ int music_build_control_json(const char *app, const char *action, int value,
 
 /** 构造 POST /api/ai 的 JSON 请求体，返回写入长度，失败或缓冲不足返回 -1。 */
 int music_build_ai_json(const char *text, char *out_buf, size_t out_size);
+
+typedef struct {
+    int64_t id;
+    char title[MUSIC_Q_TITLE_MAX];
+    char artist[MUSIC_Q_ARTIST_MAX];
+} music_queue_item_t;
+
+typedef struct {
+    bool is_real_queue;
+    bool playing;
+    char app_name[MUSIC_NAME_MAX];
+    char title[MUSIC_TITLE_MAX];
+    char artist[MUSIC_ARTIST_MAX];
+    uint8_t count;
+    music_queue_item_t items[MUSIC_MAX_QUEUE];
+} music_queue_t;
+
+/** 解析配套端 GET /api/queue JSON 响应到 music_queue_t；成功且 ok:true 返回 0，否则返回 -1。 */
+int music_parse_queue_json(const char *json, music_queue_t *out);
+
+/** 构造播放指定队列项的 POST /api/control JSON 请求体，返回写入长度，失败返回 -1。 */
+int music_build_queue_play_json(const char *app, int64_t queue_id, char *out_buf, size_t out_size);
 
 /** 获取状态名字符串（用于日志与 UI 展示）。 */
 const char *music_state_str(music_state_t st);
