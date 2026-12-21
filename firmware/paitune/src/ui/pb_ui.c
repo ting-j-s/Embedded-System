@@ -301,7 +301,7 @@ static void refresh_queue_list_ui(void)
     if (s_q_now_lbl) {
         if (s_ui_q.title[0]) {
             lv_label_set_text_fmt(s_q_now_lbl, "%s %s",
-                                  s_ui_q.playing ? LV_SYMBOL_AUDIO : LV_SYMBOL_PAUSE,
+                                  s_ui_q.playing ? "正在播:" : "已暂停:",
                                   s_ui_q.title);
         } else {
             lv_label_set_text(s_q_now_lbl, "暂无播放曲目");
@@ -451,8 +451,9 @@ static void build_screen(void)
     lv_obj_remove_flag(now_card, LV_OBJ_FLAG_SCROLLABLE);
 
     s_q_now_lbl = make_label(now_card, s_font_20, 0xFFFFFF);
-    lv_obj_set_width(s_q_now_lbl, 318);
+    lv_obj_set_size(s_q_now_lbl, 318, 28);
     lv_obj_set_style_text_align(s_q_now_lbl, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_letter_space(s_q_now_lbl, 4, 0);
     lv_label_set_long_mode(s_q_now_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_q_now_lbl, LV_ALIGN_LEFT_MID, 0, 0);
     lv_label_set_text(s_q_now_lbl, "等待同步当前曲目...");
@@ -488,8 +489,8 @@ static void build_screen(void)
         lv_obj_t *lbl = lv_label_create(row);
         lv_obj_set_style_text_font(lbl, s_font_20, 0);
         lv_obj_set_style_text_color(lbl, lv_color_hex(0xF0F6FC), 0);
-        lv_obj_set_style_text_letter_space(lbl, 2, 0);
-        lv_obj_set_width(lbl, 310);
+        lv_obj_set_style_text_letter_space(lbl, 4, 0);
+        lv_obj_set_size(lbl, 306, 28);
         lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);
         lv_label_set_text(lbl, "");
         lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 0, 0);
@@ -645,8 +646,8 @@ static void ui_thread_entry(void *param)
     ui_msg_t msg;
     if (littlevgl2rtt_init("lcd")!=RT_EOK)
     { PB_LOGE("littlevgl2rtt_init failed, UI disabled"); goto failed; }
-    /* 复用单一 22pt TinyTTF 实例，立省 ~25KB 内部 SRAM 防止语音+歌单并发 OOM 卡死 */
-    s_font_20=lv_tiny_ttf_create_data(pb_font_cn,pb_font_cn_size,22);
+    /* 复用单一 20pt TinyTTF 实例，字形清晰不重叠且立省 ~26KB 内部 SRAM */
+    s_font_20=lv_tiny_ttf_create_data(pb_font_cn,pb_font_cn_size,20);
     s_font_24=s_font_20;
     s_font_48=s_font_20;
     if (!s_font_20)
