@@ -190,7 +190,7 @@ static void feed(pb_chat_input_t in)
 void pb_chat_init(void)
 {
     pb_chat_timeouts_t cfg = {
-        .listen_timeout_ms = PAIBOT_CHAT_LISTEN_TIMEOUT_MS,
+        .listen_timeout_ms = 5000U, /* 唤醒后最长等待 5 秒无指令自动退回待命 */
         .think_timeout_ms  = PAIBOT_CHAT_THINK_TIMEOUT_MS,
         .speak_timeout_ms  = PAIBOT_CHAT_SPEAK_TIMEOUT_MS,
         .drain_timeout_ms  = PAIBOT_CHAT_DRAIN_TIMEOUT_MS
