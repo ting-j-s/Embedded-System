@@ -214,6 +214,17 @@ void pb_chat_on_server_msg(const pb_server_msg_t *msg)
             PB_LOGI("drop stt without active request");
             break;
         }
+        /* KWS 本地能量检测(600ms)+ADC切换(~150ms)会吃掉句首“小音小音”前缀，
+         * 因此若转写正文已命中明确音乐控制意图，直接放行给 DeepSeek 并中止小智播报。 */
+        if (msg->text && msg->text[0] && pb_paitune_try_voice_text(msg->text))
+        {
+            s_wake_verify = false;
+            pb_ui_set_chat(msg->text, true);
+            PB_LOGI("music intent intercepted -> abort Xiaozhi TTS, handled by DeepSeek");
+            s_drop_stale_tts = true;
+            feed(PB_CHAT_IN_TOGGLE);
+            break;
+        }
         if (s_wake_verify)
         {
             s_wake_verify = false;
@@ -235,14 +246,6 @@ void pb_chat_on_server_msg(const pb_server_msg_t *msg)
         if (msg->text && msg->text[0])
         {
             pb_ui_set_chat(msg->text, true);
-            if (pb_paitune_try_voice_text(msg->text))
-            {
-                /* 音乐指令独占交给手机端 DeepSeek，立即中止小智云端后续推理与 TTS 播报 */
-                PB_LOGI("music intent intercepted -> abort Xiaozhi TTS, handled by DeepSeek");
-                s_drop_stale_tts = true;
-                feed(PB_CHAT_IN_TOGGLE);
-                break;
-            }
         }
         feed(PB_CHAT_IN_STT);
         break;
