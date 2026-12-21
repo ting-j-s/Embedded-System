@@ -145,6 +145,18 @@ static void handle_event(const pb_event_t *evt)
         pb_ui_set_battery(evt->arg & 0xFFU, (evt->arg & 0x100U) != 0);
         break;
     case PB_EVT_KEY_CLICK:
+        if (evt->arg == PB_KEY1)
+        {
+            if (pb_power_screen_on())
+                pb_power_sleep_now();
+            else
+                pb_power_kick();
+            break;
+        }
+        if (pb_power_kick())
+            break; /* First key press while screen off only wakes screen. */
+        pb_chat_on_event(evt);
+        break;
     case PB_EVT_KEY_LONG:
     case PB_EVT_KEY_LONG_UP:
         if (pb_power_kick())
