@@ -8,8 +8,9 @@
 #include "pb_event.h"
 #include "pb_log.h"
 
-/* 默认开机开启语音唤醒监听（喊“音乐派”亮屏并进入 AI 对话模式） */
+/* 默认开机开启语音唤醒监听（喊“singer”触发；缩短最短人声时长至 280ms 适配双音节词） */
 #define KWS_DEFAULT_ENABLED 1
+#define KWS_MIN_SPEECH_MS   280U
 
 static pb_kws_detector_t s_det;
 static volatile bool s_enabled = (KWS_DEFAULT_ENABLED != 0);
@@ -19,13 +20,13 @@ rt_err_t pb_kws_init(void)
 {
     pb_kws_detector_init(&s_det, 16000U,
                          PAIBOT_KWS_ENERGY_DBFS,
-                         PAIBOT_KWS_MIN_SPEECH_MS,
+                         KWS_MIN_SPEECH_MS,
                          PAIBOT_KWS_MAX_GAP_MS,
                          PAIBOT_KWS_COOLDOWN_MS);
     PB_LOGI("kws ready: %s (thr=%d dBFS, min=%u ms, gap=%u ms)",
             s_enabled ? "enabled" : "disabled",
             (int)PAIBOT_KWS_ENERGY_DBFS,
-            (unsigned)PAIBOT_KWS_MIN_SPEECH_MS,
+            (unsigned)KWS_MIN_SPEECH_MS,
             (unsigned)PAIBOT_KWS_MAX_GAP_MS);
     return RT_EOK;
 }
