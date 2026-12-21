@@ -42,8 +42,9 @@ static lv_obj_t *s_q_row_btns[UI_MAX_Q_ROWS];
 static lv_obj_t *s_q_row_lbls[UI_MAX_Q_ROWS];
 static bool s_sleeping;
 static unsigned int s_saved_bright = 50;
-static lv_point_t s_press_pt;
-static bool s_press_valid;
+static lv_indev_t *s_touch_indev;
+static lv_point_t s_press_pt, s_last_pt;
+static bool s_was_pressed;
 static uint8_t s_sleep_taps;
 static lv_timer_t *s_tap_timer;
 L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_ui_q_psram)
@@ -208,38 +209,53 @@ static void on_sleep_tap_timer_cb(lv_timer_t *t)
     }
 }
 
-static void on_touch_indev_cb(lv_event_t *e)
+static void poll_touch_gesture_cb(lv_timer_t *t)
 {
-    lv_event_code_t code = lv_event_get_code(e);
-    lv_indev_t *indev = (lv_indev_t *)lv_event_get_target(e);
-    if (!indev) return;
+    (void)t;
+    if (!s_touch_indev) {
+        lv_indev_t *indev = lv_indev_get_next(NULL);
+        while (indev) {
+            if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+                s_touch_indev = indev;
+                break;
+            }
+            indev = lv_indev_get_next(indev);
+        }
+        if (!s_touch_indev) return;
+    }
 
-    if (code == LV_EVENT_PRESSED) {
-        lv_indev_get_point(indev, &s_press_pt);
-        s_press_valid = true;
-    } else if (code == LV_EVENT_RELEASED && s_press_valid) {
-        s_press_valid = false;
-        lv_point_t end_pt;
-        lv_indev_get_point(indev, &end_pt);
-        int32_t dx = (int32_t)end_pt.x - (int32_t)s_press_pt.x;
-        int32_t dy = (int32_t)end_pt.y - (int32_t)s_press_pt.y;
+    lv_indev_state_t st = lv_indev_get_state(s_touch_indev);
+    lv_point_t pt;
+    lv_indev_get_point(s_touch_indev, &pt);
+
+    if (st == LV_INDEV_STATE_PRESSED) {
+        if (!s_was_pressed) {
+            s_was_pressed = true;
+            s_press_pt = pt;
+        }
+        s_last_pt = pt;
+    } else if (s_was_pressed) {
+        s_was_pressed = false;
+        int32_t dx = (int32_t)s_last_pt.x - (int32_t)s_press_pt.x;
+        int32_t dy = (int32_t)s_last_pt.y - (int32_t)s_press_pt.y;
         int32_t adx = dx < 0 ? -dx : dx;
         int32_t ady = dy < 0 ? -dy : dy;
 
         if (!s_sleeping) {
-            /* 主页向下滑（>=70px 且纵向明显大于横向）立即息屏 */
+            /* 主页向下滑（>=60px 且纵向明显大于横向）立即息屏 */
             if (s_tileview && lv_tileview_get_tile_active(s_tileview) == s_tile_main
-                && dy >= 70 && ady > adx * 2) {
+                && dy >= 60 && ady > adx * 2) {
+                PB_LOGI("swipe down (dy=%d) -> sleep", (int)dy);
                 pb_power_sleep_now();
             }
         } else {
             /* 息屏态：上滑亮屏；轻点计次（双击下一首，三击上一首） */
-            if (dy <= -70 && ady > adx * 2) {
+            if (dy <= -60 && ady > adx * 2) {
                 s_sleep_taps = 0;
                 if (s_tap_timer) lv_timer_pause(s_tap_timer);
-                PB_LOGI("sleep swipe-up -> wake");
+                PB_LOGI("swipe up (dy=%d) -> wake", (int)dy);
                 pb_power_kick();
-            } else if (adx < 35 && ady < 35) {
+            } else if (adx < 40 && ady < 40) {
                 if (s_sleep_taps < 5) s_sleep_taps++;
                 if (s_tap_timer) {
                     lv_timer_reset(s_tap_timer);
@@ -496,16 +512,8 @@ static void build_screen(void)
     s_tap_timer = lv_timer_create(on_sleep_tap_timer_cb, 380, RT_NULL);
     if (s_tap_timer) lv_timer_pause(s_tap_timer);
 
-    /* 直接在触摸输入设备上监听全局滑动与息屏连击，避免被 tileview/按钮吞掉 */
-    lv_indev_t *indev = lv_indev_get_next(NULL);
-    while (indev) {
-        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
-            lv_indev_add_event_cb(indev, on_touch_indev_cb, LV_EVENT_PRESSED, RT_NULL);
-            lv_indev_add_event_cb(indev, on_touch_indev_cb, LV_EVENT_RELEASED, RT_NULL);
-            break;
-        }
-        indev = lv_indev_get_next(indev);
-    }
+    /* 25ms 轮询触摸输入状态与坐标，100% 捕获滑动与息屏连击（不受 tileview 吞事件影响） */
+    lv_timer_create(poll_touch_gesture_cb, 25, RT_NULL);
 }
 
 static void apply_msg(ui_msg_t *msg)
