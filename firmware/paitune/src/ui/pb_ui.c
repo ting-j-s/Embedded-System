@@ -242,15 +242,15 @@ static void poll_touch_gesture_cb(lv_timer_t *t)
         int32_t ady = dy < 0 ? -dy : dy;
 
         if (!s_sleeping) {
-            /* 主页向下滑（>=60px 且纵向明显大于横向）立即息屏 */
-            if (s_tileview && lv_tileview_get_tile_active(s_tileview) == s_tile_main
-                && dy >= 60 && ady > adx * 2) {
+            /* 非歌单页（即主页）向下滑（>=50px 且纵向大于横向）立即息屏 */
+            if ((!s_tileview || lv_tileview_get_tile_active(s_tileview) != s_tile_list)
+                && dy >= 50 && ady > adx) {
                 PB_LOGI("swipe down (dy=%d) -> sleep", (int)dy);
                 pb_power_sleep_now();
             }
         } else {
             /* 息屏态：上滑亮屏；轻点计次（双击下一首，三击上一首） */
-            if (dy <= -60 && ady > adx * 2) {
+            if (dy <= -50 && ady > adx) {
                 s_sleep_taps = 0;
                 if (s_tap_timer) lv_timer_pause(s_tap_timer);
                 PB_LOGI("swipe up (dy=%d) -> wake", (int)dy);
@@ -362,6 +362,7 @@ static void build_screen(void)
 
     s_tile_main = lv_tileview_add_tile(s_tileview, 0, 0, LV_DIR_RIGHT);
     s_tile_list = lv_tileview_add_tile(s_tileview, 1, 0, LV_DIR_LEFT);
+    lv_tileview_set_tile(s_tileview, s_tile_main, LV_ANIM_OFF);
     lv_obj_remove_flag(s_tile_main, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(s_tile_list, LV_OBJ_FLAG_SCROLLABLE);
 
