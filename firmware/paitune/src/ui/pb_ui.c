@@ -32,10 +32,13 @@ typedef struct {
 } ui_music_payload_t;
 typedef struct { uint8_t type, flag; int16_t value; char *text; } ui_msg_t;
 static rt_mq_t s_ui_mq;
+#define UI_MAX_Q_ROWS 6
 static lv_obj_t *s_status, *s_battery, *s_face, *s_activation, *s_chat;
 static lv_obj_t *s_music_app_lbl, *s_music_title_lbl, *s_music_meta_lbl, *s_music_play_lbl;
 static lv_obj_t *s_tileview, *s_tile_main, *s_tile_list;
-static lv_obj_t *s_q_header_lbl, *s_q_now_lbl, *s_q_list_box;
+static lv_obj_t *s_q_header_lbl, *s_q_now_lbl, *s_q_list_box, *s_q_empty_lbl;
+static lv_obj_t *s_q_row_btns[UI_MAX_Q_ROWS];
+static lv_obj_t *s_q_row_lbls[UI_MAX_Q_ROWS];
 L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_ui_q_psram)
 static music_queue_t s_ui_q L2_CACHE_NON_RET_BSS_SECT(pb_ui_q_psram);
 L2_CACHE_NON_RET_BSS_SECT_END
@@ -212,52 +215,30 @@ static void refresh_queue_list_ui(void)
     }
     if (s_q_now_lbl) {
         if (s_ui_q.title[0]) {
-            if (s_ui_q.artist[0]) {
-                lv_label_set_text_fmt(s_q_now_lbl, "%s %s - %s",
-                                      s_ui_q.playing ? LV_SYMBOL_AUDIO : LV_SYMBOL_PAUSE,
-                                      s_ui_q.title, s_ui_q.artist);
-            } else {
-                lv_label_set_text_fmt(s_q_now_lbl, "%s %s",
-                                      s_ui_q.playing ? LV_SYMBOL_AUDIO : LV_SYMBOL_PAUSE,
-                                      s_ui_q.title);
-            }
+            lv_label_set_text_fmt(s_q_now_lbl, "%s %s",
+                                  s_ui_q.playing ? LV_SYMBOL_AUDIO : LV_SYMBOL_PAUSE,
+                                  s_ui_q.title);
         } else {
             lv_label_set_text(s_q_now_lbl, "暂无播放曲目");
         }
     }
 
-    lv_obj_clean(s_q_list_box);
-    if (s_ui_q.count == 0) {
-        lv_obj_t *empty = make_label(s_q_list_box, s_font_20, 0x8B949E);
-        lv_obj_set_width(empty, 326);
-        lv_label_set_text(empty, "暂无曲目记录，切歌后点刷新");
-        return;
+    uint8_t n = s_ui_q.count;
+    if (n > UI_MAX_Q_ROWS) n = UI_MAX_Q_ROWS;
+
+    if (s_q_empty_lbl) {
+        if (n == 0) lv_obj_remove_flag(s_q_empty_lbl, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_q_empty_lbl, LV_OBJ_FLAG_HIDDEN);
     }
 
-    for (uint8_t i = 0; i < s_ui_q.count; i++) {
-        lv_obj_t *row = lv_button_create(s_q_list_box);
-        lv_obj_set_size(row, 336, 52);
-        lv_obj_set_style_bg_color(row, lv_color_hex(0x161B22), 0);
-        lv_obj_set_style_bg_color(row, lv_color_hex(0x1F6FEB), LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(row, 14, 0);
-        lv_obj_set_style_border_width(row, 0, 0);
-        lv_obj_set_style_pad_hor(row, 12, 0);
-        lv_obj_add_event_cb(row, on_queue_item_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-
-        lv_obj_t *lbl = lv_label_create(row);
-        lv_obj_set_style_text_font(lbl, s_font_20, 0);
-        lv_obj_set_style_text_color(lbl, lv_color_hex(s_ui_q.items[i].id >= 0 ? 0xF0F6FC : 0xC9D1D9), 0);
-        lv_obj_set_style_text_letter_space(lbl, 2, 0);
-        lv_obj_set_width(lbl, 310);
-        lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);
-        if (s_ui_q.items[i].artist[0]) {
-            lv_label_set_text_fmt(lbl, "%u. %s - %s", (unsigned)(i + 1),
-                                  s_ui_q.items[i].title, s_ui_q.items[i].artist);
+    for (uint8_t i = 0; i < UI_MAX_Q_ROWS; i++) {
+        if (!s_q_row_btns[i] || !s_q_row_lbls[i]) continue;
+        if (i < n) {
+            lv_label_set_text_fmt(s_q_row_lbls[i], "%u. %s", (unsigned)(i + 1), s_ui_q.items[i].title);
+            lv_obj_remove_flag(s_q_row_btns[i], LV_OBJ_FLAG_HIDDEN);
         } else {
-            lv_label_set_text_fmt(lbl, "%u. %s", (unsigned)(i + 1), s_ui_q.items[i].title);
+            lv_obj_add_flag(s_q_row_btns[i], LV_OBJ_FLAG_HIDDEN);
         }
-        lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 0, 0);
     }
 }
 
@@ -390,7 +371,7 @@ static void build_screen(void)
     lv_obj_align(s_q_now_lbl, LV_ALIGN_LEFT_MID, 0, 0);
     lv_label_set_text(s_q_now_lbl, "等待同步当前曲目...");
 
-    /* 可纵向滚动的曲目列表容器 */
+    /* 可纵向滚动的曲目列表容器（预分配 6 行固定控件，零动态堆碎片） */
     s_q_list_box = lv_obj_create(s_tile_list);
     lv_obj_set_size(s_q_list_box, 350, 282);
     lv_obj_align(s_q_list_box, LV_ALIGN_TOP_MID, 0, 128);
@@ -401,6 +382,35 @@ static void build_screen(void)
     lv_obj_set_flex_flow(s_q_list_box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(s_q_list_box, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_q_list_box, LV_SCROLLBAR_MODE_AUTO);
+
+    s_q_empty_lbl = make_label(s_q_list_box, s_font_20, 0x8B949E);
+    lv_obj_set_width(s_q_empty_lbl, 326);
+    lv_label_set_text(s_q_empty_lbl, "暂无曲目记录，切歌后点刷新");
+
+    for (uint8_t i = 0; i < UI_MAX_Q_ROWS; i++) {
+        lv_obj_t *row = lv_button_create(s_q_list_box);
+        lv_obj_set_size(row, 336, 48);
+        lv_obj_set_style_bg_color(row, lv_color_hex(0x161B22), 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(0x1F6FEB), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(row, 14, 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_pad_hor(row, 12, 0);
+        lv_obj_add_event_cb(row, on_queue_item_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+
+        lv_obj_t *lbl = lv_label_create(row);
+        lv_obj_set_style_text_font(lbl, s_font_20, 0);
+        lv_obj_set_style_text_color(lbl, lv_color_hex(0xF0F6FC), 0);
+        lv_obj_set_style_text_letter_space(lbl, 2, 0);
+        lv_obj_set_width(lbl, 310);
+        lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);
+        lv_label_set_text(lbl, "");
+        lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 0, 0);
+
+        s_q_row_btns[i] = row;
+        s_q_row_lbls[i] = lbl;
+    }
 
     lv_obj_t *q_hint = make_label(s_tile_list, s_font_20, 0x6E7681);
     lv_obj_align(q_hint, LV_ALIGN_BOTTOM_MID, 0, -10);
@@ -543,7 +553,7 @@ failed:
 }
 
 L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_ui_psram)
-ALIGN(8) static uint8_t s_ui_stack[PAIBOT_UI_THREAD_STACK_SIZE] L2_CACHE_NON_RET_BSS_SECT(pb_ui_psram);
+ALIGN(8) static uint8_t s_ui_stack[12288] L2_CACHE_NON_RET_BSS_SECT(pb_ui_psram);
 L2_CACHE_NON_RET_BSS_SECT_END
 static struct rt_thread s_ui_thread;
 
