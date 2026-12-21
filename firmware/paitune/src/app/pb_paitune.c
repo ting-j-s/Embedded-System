@@ -336,7 +336,8 @@ bool pb_paitune_try_voice_text(const char *stt_text)
 {
     if (!stt_text || !stt_text[0]) return false;
     static const char *const k_words[] = {
-        "音乐", "歌", "播放", "暂停", "停播", "下一首", "上一首", "切歌",
+        "音乐", "歌", "播放", "暂停", "停播", "下一首", "上一首", "切歌", "首",
+        "列表", "歌单", "第", "听", "播", "切到", "换成",
         "音量", "声音", "大声", "小声", "网易云", "酷狗", "QQ", "汽水", "酷我"
     };
     for (size_t i = 0; i < sizeof(k_words) / sizeof(k_words[0]); i++) {
