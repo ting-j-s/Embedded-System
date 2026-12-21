@@ -145,6 +145,10 @@ static void test_parse_queue_json_and_build_play(void)
     MU_CHECK(music_build_queue_play_json("com.netease.cloudmusic", 205, req, sizeof(req)) > 0);
     MU_CHECK(strcmp(req, "{\"app\":\"com.netease.cloudmusic\",\"action\":\"play_queue_item\",\"queue_id\":205}") == 0);
     MU_EQ_INT(-1, music_build_queue_play_json("app", -1, req, sizeof(req)));
+
+    MU_CHECK(music_build_history_play_json("com.kugou.android", "扶桑树", 2, req, sizeof(req)) > 0);
+    MU_CHECK(strcmp(req, "{\"app\":\"com.kugou.android\",\"action\":\"play_history_title\",\"title\":\"扶桑树\",\"value\":2}") == 0);
+    MU_EQ_INT(-1, music_build_history_play_json("com.kugou.android", "", 1, req, sizeof(req)));
 }
 
 int main(void)

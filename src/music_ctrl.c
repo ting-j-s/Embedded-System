@@ -316,8 +316,31 @@ int music_build_queue_play_json(const char *app, int64_t queue_id, char *out_buf
         if (append_escaped_str(out_buf, out_size, &pos, app) != 0) return -1;
     }
     char tail[64];
-    int n = snprintf(tail, sizeof(tail), "\",\"action\":\"play_queue_item\",\"queue_id\":%lld}",
-                     (long long)queue_id);
+    int n = snprintf(tail, sizeof(tail), "\",\"action\":\"play_queue_item\",\"queue_id\":%ld}",
+                     (long)queue_id);
+    if (n <= 0 || (size_t)n >= sizeof(tail)) return -1;
+    if (append_raw(out_buf, out_size, &pos, tail) != 0) return -1;
+    return (int)pos;
+}
+
+int music_build_history_play_json(const char *app, const char *title, int index,
+                                  char *out_buf, size_t out_size)
+{
+    if (title == NULL || title[0] == '\0' || out_buf == NULL || out_size < 64U) {
+        return -1;
+    }
+    if (index < 0) index = 0;
+    if (index > 20) index = 20;
+    size_t pos = 0U;
+    out_buf[0] = '\0';
+    if (append_raw(out_buf, out_size, &pos, "{\"app\":\"") != 0) return -1;
+    if (app != NULL && app[0] != '\0') {
+        if (append_escaped_str(out_buf, out_size, &pos, app) != 0) return -1;
+    }
+    if (append_raw(out_buf, out_size, &pos, "\",\"action\":\"play_history_title\",\"title\":\"") != 0) return -1;
+    if (append_escaped_str(out_buf, out_size, &pos, title) != 0) return -1;
+    char tail[32];
+    int n = snprintf(tail, sizeof(tail), "\",\"value\":%d}", index);
     if (n <= 0 || (size_t)n >= sizeof(tail)) return -1;
     if (append_raw(out_buf, out_size, &pos, tail) != 0) return -1;
     return (int)pos;

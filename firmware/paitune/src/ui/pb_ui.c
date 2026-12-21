@@ -189,8 +189,13 @@ static void on_queue_item_cb(lv_event_t *e)
     intptr_t idx = (intptr_t)lv_event_get_user_data(e);
     if (idx >= 0 && (uint8_t)idx < s_ui_q.count) {
         int64_t qid = s_ui_q.items[idx].id;
+        if (s_q_now_lbl) {
+            lv_label_set_text_fmt(s_q_now_lbl, "正在切至: %s...", s_ui_q.items[idx].title);
+        }
         if (qid >= 0) {
             pb_paitune_play_queue_item(qid);
+        } else {
+            pb_paitune_play_history_item(s_ui_q.items[idx].title, (int)idx);
         }
     }
 }

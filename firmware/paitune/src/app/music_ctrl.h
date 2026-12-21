@@ -118,6 +118,10 @@ int music_parse_queue_json(const char *json, music_queue_t *out);
 /** 构造播放指定队列项的 POST /api/control JSON 请求体，返回写入长度，失败返回 -1。 */
 int music_build_queue_play_json(const char *app, int64_t queue_id, char *out_buf, size_t out_size);
 
+/** 构造按历史歌名后台回跳选歌的 POST /api/control JSON 请求体，返回写入长度，失败返回 -1。 */
+int music_build_history_play_json(const char *app, const char *title, int index,
+                                  char *out_buf, size_t out_size);
+
 /** 获取状态名字符串（用于日志与 UI 展示）。 */
 const char *music_state_str(music_state_t st);
 

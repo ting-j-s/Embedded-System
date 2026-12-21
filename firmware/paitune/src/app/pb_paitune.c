@@ -17,11 +17,12 @@
 #define PT_MQ_LEN       6
 
 typedef enum {
-    PT_CMD_SYNC       = 0,
-    PT_CMD_CTRL       = 1,
-    PT_CMD_AI         = 2,
-    PT_CMD_QUEUE      = 3,
-    PT_CMD_PLAY_QUEUE = 4
+    PT_CMD_SYNC         = 0,
+    PT_CMD_CTRL         = 1,
+    PT_CMD_AI           = 2,
+    PT_CMD_QUEUE        = 3,
+    PT_CMD_PLAY_QUEUE   = 4,
+    PT_CMD_PLAY_HISTORY = 5
 } pt_cmd_type_t;
 
 typedef struct {
@@ -103,6 +104,22 @@ static void handle_cmd(const pt_cmd_t *cmd)
         }
         rt_snprintf(url, sizeof(url), "http://%s:%d/api/control", s_host, PT_PORT);
         code = pb_http_post_json(url, req_body, &resp, &resp_len);
+    } else if (cmd->type == PT_CMD_PLAY_HISTORY) {
+        char target_app[MUSIC_PKG_MAX];
+        rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+        rt_snprintf(target_app, sizeof(target_app), "%s", s_fsm.status.selected_app);
+        int ok = music_fsm_begin_send(&s_fsm);
+        rt_mutex_release(s_pt_lock);
+        if (ok != 0) return;
+        if (music_build_history_play_json(target_app, cmd->text, cmd->value, req_body, sizeof(req_body)) <= 0) {
+            rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+            music_fsm_on_response(&s_fsm, -2, NULL);
+            rt_mutex_release(s_pt_lock);
+            push_ui_update();
+            return;
+        }
+        rt_snprintf(url, sizeof(url), "http://%s:%d/api/control", s_host, PT_PORT);
+        code = pb_http_post_json(url, req_body, &resp, &resp_len);
     } else if (cmd->type == PT_CMD_AI) {
         rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
         int ok = music_fsm_begin_send(&s_fsm);
@@ -151,6 +168,22 @@ static void handle_cmd(const pt_cmd_t *cmd)
         }
         rt_snprintf(url, sizeof(url), "http://%s:%d/api/control", s_host, PT_PORT);
         code = pb_http_post_json(url, req_body, &resp, &resp_len);
+    } else if (cmd->type == PT_CMD_PLAY_HISTORY) {
+        char target_app[MUSIC_PKG_MAX];
+        rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+        rt_snprintf(target_app, sizeof(target_app), "%s", s_fsm.status.selected_app);
+        int ok = music_fsm_begin_send(&s_fsm);
+        rt_mutex_release(s_pt_lock);
+        if (ok != 0) return;
+        if (music_build_history_play_json(target_app, cmd->text, cmd->value, req_body, sizeof(req_body)) <= 0) {
+            rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+            music_fsm_on_response(&s_fsm, -2, NULL);
+            rt_mutex_release(s_pt_lock);
+            push_ui_update();
+            return;
+        }
+        rt_snprintf(url, sizeof(url), "http://%s:%d/api/control", s_host, PT_PORT);
+        code = pb_http_post_json(url, req_body, &resp, &resp_len);
     }
 
     rt_uint32_t rtt = rt_tick_get_millisecond() - t0;
@@ -173,7 +206,7 @@ static void handle_cmd(const pt_cmd_t *cmd)
         rt_free(resp);
     }
     push_ui_update();
-    if (cmd->type == PT_CMD_PLAY_QUEUE && rc == 0) {
+    if ((cmd->type == PT_CMD_PLAY_QUEUE || cmd->type == PT_CMD_PLAY_HISTORY) && rc == 0) {
         pb_paitune_fetch_queue();
     }
 }
@@ -333,6 +366,19 @@ void pb_paitune_play_queue_item(int64_t queue_id)
     cmd.type = PT_CMD_PLAY_QUEUE;
     cmd.queue_id = queue_id;
     rt_snprintf(cmd.action, sizeof(cmd.action), "play_queue_item");
+    (void)rt_mq_send(s_pt_mq, &cmd, sizeof(cmd));
+}
+
+void pb_paitune_play_history_item(const char *title, int index)
+{
+    if (!s_pt_mq || !title || !title[0]) return;
+    pb_power_kick();
+    pt_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = PT_CMD_PLAY_HISTORY;
+    cmd.value = index;
+    rt_snprintf(cmd.action, sizeof(cmd.action), "play_history");
+    rt_snprintf(cmd.text, sizeof(cmd.text), "%s", title);
     (void)rt_mq_send(s_pt_mq, &cmd, sizeof(cmd));
 }
 
