@@ -272,10 +272,10 @@ void pb_paitune_sync(void)
     (void)rt_mq_send(s_pt_mq, &cmd, sizeof(cmd));
 }
 
-void pb_paitune_control(const char *action, const char *app, int value)
+static void enqueue_control(const char *action, const char *app, int value, bool wake)
 {
     if (!s_pt_mq || !action || !action[0]) return;
-    pb_power_kick();
+    if (wake) pb_power_kick();
     pt_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = PT_CMD_CTRL;
@@ -287,6 +287,16 @@ void pb_paitune_control(const char *action, const char *app, int value)
     if (rt_mq_send(s_pt_mq, &cmd, sizeof(cmd)) != RT_EOK) {
         PB_LOGW("pt_mq full, drop control %s", action);
     }
+}
+
+void pb_paitune_control(const char *action, const char *app, int value)
+{
+    enqueue_control(action, app, value, true);
+}
+
+void pb_paitune_control_silent(const char *action, const char *app, int value)
+{
+    enqueue_control(action, app, value, false);
 }
 
 void pb_paitune_cycle_app(void)

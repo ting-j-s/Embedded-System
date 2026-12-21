@@ -42,7 +42,10 @@ static lv_obj_t *s_q_row_btns[UI_MAX_Q_ROWS];
 static lv_obj_t *s_q_row_lbls[UI_MAX_Q_ROWS];
 static bool s_sleeping;
 static unsigned int s_saved_bright = 50;
-static uint32_t s_last_tap_ms;
+static lv_point_t s_press_pt;
+static bool s_press_valid;
+static uint8_t s_sleep_taps;
+static lv_timer_t *s_tap_timer;
 L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_ui_q_psram)
 static music_queue_t s_ui_q L2_CACHE_NON_RET_BSS_SECT(pb_ui_q_psram);
 L2_CACHE_NON_RET_BSS_SECT_END
@@ -187,26 +190,63 @@ static void on_tile_changed_cb(lv_event_t *e)
     }
 }
 
-static void on_main_gesture_cb(lv_event_t *e)
+static void on_sleep_tap_timer_cb(lv_timer_t *t)
 {
-    if (lv_event_get_code(e) != LV_EVENT_GESTURE) return;
-    if (s_sleeping) return;
-    if (lv_tileview_get_tile_active(s_tileview) != s_tile_main) return;
-    if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_BOTTOM) {
-        lv_indev_wait_release(lv_indev_active());
-        pb_power_sleep_now();
+    (void)t;
+    uint8_t taps = s_sleep_taps;
+    s_sleep_taps = 0;
+    if (s_tap_timer) {
+        lv_timer_pause(s_tap_timer);
+    }
+    if (!s_sleeping) return;
+    if (taps == 2) {
+        PB_LOGI("sleep double-tap -> next");
+        pb_paitune_control_silent("next", RT_NULL, 0);
+    } else if (taps >= 3) {
+        PB_LOGI("sleep triple-tap -> prev");
+        pb_paitune_control_silent("prev", RT_NULL, 0);
     }
 }
 
-static void on_sleep_overlay_cb(lv_event_t *e)
+static void on_touch_indev_cb(lv_event_t *e)
 {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-    uint32_t now = (uint32_t)rt_tick_get_millisecond();
-    if (s_last_tap_ms != 0U && (uint32_t)(now - s_last_tap_ms) <= 450U) {
-        s_last_tap_ms = 0U;
-        pb_power_kick();
-    } else {
-        s_last_tap_ms = now;
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_indev_t *indev = (lv_indev_t *)lv_event_get_target(e);
+    if (!indev) return;
+
+    if (code == LV_EVENT_PRESSED) {
+        lv_indev_get_point(indev, &s_press_pt);
+        s_press_valid = true;
+    } else if (code == LV_EVENT_RELEASED && s_press_valid) {
+        s_press_valid = false;
+        lv_point_t end_pt;
+        lv_indev_get_point(indev, &end_pt);
+        int32_t dx = (int32_t)end_pt.x - (int32_t)s_press_pt.x;
+        int32_t dy = (int32_t)end_pt.y - (int32_t)s_press_pt.y;
+        int32_t adx = dx < 0 ? -dx : dx;
+        int32_t ady = dy < 0 ? -dy : dy;
+
+        if (!s_sleeping) {
+            /* 主页向下滑（>=70px 且纵向明显大于横向）立即息屏 */
+            if (s_tileview && lv_tileview_get_tile_active(s_tileview) == s_tile_main
+                && dy >= 70 && ady > adx * 2) {
+                pb_power_sleep_now();
+            }
+        } else {
+            /* 息屏态：上滑亮屏；轻点计次（双击下一首，三击上一首） */
+            if (dy <= -70 && ady > adx * 2) {
+                s_sleep_taps = 0;
+                if (s_tap_timer) lv_timer_pause(s_tap_timer);
+                PB_LOGI("sleep swipe-up -> wake");
+                pb_power_kick();
+            } else if (adx < 35 && ady < 35) {
+                if (s_sleep_taps < 5) s_sleep_taps++;
+                if (s_tap_timer) {
+                    lv_timer_reset(s_tap_timer);
+                    lv_timer_resume(s_tap_timer);
+                }
+            }
+        }
     }
 }
 
@@ -308,7 +348,6 @@ static void build_screen(void)
     s_tile_list = lv_tileview_add_tile(s_tileview, 1, 0, LV_DIR_LEFT);
     lv_obj_remove_flag(s_tile_main, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(s_tile_list, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_tile_main, on_main_gesture_cb, LV_EVENT_GESTURE, RT_NULL);
 
     /* 隐藏顶部冗余状态行，仅保留隐藏对象兼容旧 API */
     s_status=make_label(s_tile_main,s_font_20,0x8B949E);
@@ -452,7 +491,21 @@ static void build_screen(void)
     lv_obj_remove_flag(s_sleep_overlay, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_sleep_overlay, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_sleep_overlay, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(s_sleep_overlay, on_sleep_overlay_cb, LV_EVENT_CLICKED, RT_NULL);
+
+    /* 息屏连击判别定时器（380ms 窗口：双击下一首，三击上一首） */
+    s_tap_timer = lv_timer_create(on_sleep_tap_timer_cb, 380, RT_NULL);
+    if (s_tap_timer) lv_timer_pause(s_tap_timer);
+
+    /* 直接在触摸输入设备上监听全局滑动与息屏连击，避免被 tileview/按钮吞掉 */
+    lv_indev_t *indev = lv_indev_get_next(NULL);
+    while (indev) {
+        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+            lv_indev_add_event_cb(indev, on_touch_indev_cb, LV_EVENT_PRESSED, RT_NULL);
+            lv_indev_add_event_cb(indev, on_touch_indev_cb, LV_EVENT_RELEASED, RT_NULL);
+            break;
+        }
+        indev = lv_indev_get_next(indev);
+    }
 }
 
 static void apply_msg(ui_msg_t *msg)
@@ -542,14 +595,16 @@ static void apply_msg(ui_msg_t *msg)
         if (!on) {
             if (s_bright > 0) s_saved_bright = s_bright;
             s_sleeping = true;
-            s_last_tap_ms = 0U;
+            s_sleep_taps = 0;
+            if (s_tap_timer) lv_timer_pause(s_tap_timer);
             if (s_sleep_overlay) lv_obj_remove_flag(s_sleep_overlay, LV_OBJ_FLAG_HIDDEN);
             uint8_t zero = 0;
             if (lcd) rt_device_control(lcd, RTGRAPHIC_CTRL_SET_BRIGHTNESS, &zero);
             s_bright = 0;
         } else {
             s_sleeping = false;
-            s_last_tap_ms = 0U;
+            s_sleep_taps = 0;
+            if (s_tap_timer) lv_timer_pause(s_tap_timer);
             if (s_sleep_overlay) lv_obj_add_flag(s_sleep_overlay, LV_OBJ_FLAG_HIDDEN);
             uint8_t pct = (uint8_t)(s_saved_bright > 0 ? s_saved_bright : 50);
             if (lcd) rt_device_control(lcd, RTGRAPHIC_CTRL_SET_BRIGHTNESS, &pct);

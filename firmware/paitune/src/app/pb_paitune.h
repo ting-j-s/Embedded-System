@@ -11,6 +11,7 @@ rt_err_t pb_paitune_init(void);
 void pb_paitune_on_net(bool up, uint32_t ipv4_addr);
 void pb_paitune_sync(void);
 void pb_paitune_control(const char *action, const char *app, int value);
+void pb_paitune_control_silent(const char *action, const char *app, int value);
 void pb_paitune_cycle_app(void);
 void pb_paitune_ai(const char *text);
 bool pb_paitune_try_voice_text(const char *stt_text);
