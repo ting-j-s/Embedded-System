@@ -19,7 +19,8 @@
 #define UI_MAX_IDLE_MS 30
 #define UI_QUEUE_LEN 32
 typedef enum { UI_MSG_STATUS, UI_MSG_EMOTION, UI_MSG_CHAT, UI_MSG_ACTIVATION,
-               UI_MSG_BRIGHTNESS, UI_MSG_BATTERY, UI_MSG_INFO, UI_MSG_MUSIC } ui_msg_type_t;
+               UI_MSG_BRIGHTNESS, UI_MSG_BATTERY, UI_MSG_INFO, UI_MSG_MUSIC,
+               UI_MSG_QUEUE } ui_msg_type_t;
 typedef struct {
     char app_name[48];
     char title[96];
@@ -33,6 +34,11 @@ typedef struct { uint8_t type, flag; int16_t value; char *text; } ui_msg_t;
 static rt_mq_t s_ui_mq;
 static lv_obj_t *s_status, *s_battery, *s_face, *s_activation, *s_chat;
 static lv_obj_t *s_music_app_lbl, *s_music_title_lbl, *s_music_meta_lbl, *s_music_play_lbl;
+static lv_obj_t *s_tileview, *s_tile_main, *s_tile_list;
+static lv_obj_t *s_q_header_lbl, *s_q_now_lbl, *s_q_list_box;
+L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_ui_q_psram)
+static music_queue_t s_ui_q L2_CACHE_NON_RET_BSS_SECT(pb_ui_q_psram);
+L2_CACHE_NON_RET_BSS_SECT_END
 static lv_font_t *s_font_20, *s_font_24, *s_font_48;
 static volatile bool s_ready;
 static volatile bool s_pm_ready;
@@ -101,6 +107,10 @@ void pb_ui_set_music(const char *app_name, const char *title, const char *artist
         note_drop();
     }
 }
+void pb_ui_notify_queue_updated(void)
+{
+    ui_post(UI_MSG_QUEUE, 0, 0, RT_NULL);
+}
 void pb_ui_screen_off(void)
 {
 #ifdef GUI_APP_PM
@@ -159,7 +169,90 @@ static void on_music_btn_cb(lv_event_t *e)
         case 5: pb_paitune_control("vol_down", RT_NULL, 0); break;
         case 6: pb_paitune_sync(); break;
         case 7: pb_paitune_control("vol_up", RT_NULL, 0); break;
+        case 8: pb_paitune_fetch_queue(); break;
         default: break;
+    }
+}
+
+static void on_tile_changed_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    lv_obj_t *act = lv_tileview_get_tile_active(s_tileview);
+    if (act == s_tile_list) {
+        pb_paitune_fetch_queue();
+    }
+}
+
+static void on_queue_item_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    intptr_t idx = (intptr_t)lv_event_get_user_data(e);
+    if (idx >= 0 && (uint8_t)idx < s_ui_q.count) {
+        int64_t qid = s_ui_q.items[idx].id;
+        if (qid >= 0) {
+            pb_paitune_play_queue_item(qid);
+        }
+    }
+}
+
+static void refresh_queue_list_ui(void)
+{
+    if (!s_q_list_box) return;
+    pb_paitune_get_queue_snapshot(&s_ui_q);
+
+    if (s_q_header_lbl) {
+        lv_label_set_text_fmt(s_q_header_lbl, "%s · %s",
+                              s_ui_q.app_name[0] ? s_ui_q.app_name : "听歌列表",
+                              s_ui_q.is_real_queue ? "队列" : "最近");
+    }
+    if (s_q_now_lbl) {
+        if (s_ui_q.title[0]) {
+            if (s_ui_q.artist[0]) {
+                lv_label_set_text_fmt(s_q_now_lbl, "%s %s - %s",
+                                      s_ui_q.playing ? LV_SYMBOL_AUDIO : LV_SYMBOL_PAUSE,
+                                      s_ui_q.title, s_ui_q.artist);
+            } else {
+                lv_label_set_text_fmt(s_q_now_lbl, "%s %s",
+                                      s_ui_q.playing ? LV_SYMBOL_AUDIO : LV_SYMBOL_PAUSE,
+                                      s_ui_q.title);
+            }
+        } else {
+            lv_label_set_text(s_q_now_lbl, "暂无播放曲目");
+        }
+    }
+
+    lv_obj_clean(s_q_list_box);
+    if (s_ui_q.count == 0) {
+        lv_obj_t *empty = make_label(s_q_list_box, s_font_20, 0x8B949E);
+        lv_obj_set_width(empty, 326);
+        lv_label_set_text(empty, "暂无曲目记录，切歌后点刷新");
+        return;
+    }
+
+    for (uint8_t i = 0; i < s_ui_q.count; i++) {
+        lv_obj_t *row = lv_button_create(s_q_list_box);
+        lv_obj_set_size(row, 336, 52);
+        lv_obj_set_style_bg_color(row, lv_color_hex(0x161B22), 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(0x1F6FEB), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(row, 14, 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_pad_hor(row, 12, 0);
+        lv_obj_add_event_cb(row, on_queue_item_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+
+        lv_obj_t *lbl = lv_label_create(row);
+        lv_obj_set_style_text_font(lbl, s_font_20, 0);
+        lv_obj_set_style_text_color(lbl, lv_color_hex(s_ui_q.items[i].id >= 0 ? 0xF0F6FC : 0xC9D1D9), 0);
+        lv_obj_set_style_text_letter_space(lbl, 2, 0);
+        lv_obj_set_width(lbl, 310);
+        lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);
+        if (s_ui_q.items[i].artist[0]) {
+            lv_label_set_text_fmt(lbl, "%u. %s - %s", (unsigned)(i + 1),
+                                  s_ui_q.items[i].title, s_ui_q.items[i].artist);
+        } else {
+            lv_label_set_text_fmt(lbl, "%u. %s", (unsigned)(i + 1), s_ui_q.items[i].title);
+        }
+        lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 0, 0);
     }
 }
 
@@ -193,61 +286,120 @@ static void build_screen(void)
     lv_obj_set_style_bg_opa(scr,LV_OPA_COVER,0);
     lv_obj_remove_flag(scr,LV_OBJ_FLAG_SCROLLABLE);
 
+    /* 左右滑动双页 TileView：左页(0,0)主控页，右页(1,0)左滑进入歌曲列表页 */
+    s_tileview = lv_tileview_create(scr);
+    lv_obj_set_size(s_tileview, 390, 450);
+    lv_obj_set_style_bg_color(s_tileview, lv_color_hex(0x0D1117), 0);
+    lv_obj_set_style_bg_opa(s_tileview, LV_OPA_COVER, 0);
+    lv_obj_set_scrollbar_mode(s_tileview, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_event_cb(s_tileview, on_tile_changed_cb, LV_EVENT_VALUE_CHANGED, RT_NULL);
+
+    s_tile_main = lv_tileview_add_tile(s_tileview, 0, 0, LV_DIR_RIGHT);
+    s_tile_list = lv_tileview_add_tile(s_tileview, 1, 0, LV_DIR_LEFT);
+    lv_obj_remove_flag(s_tile_main, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_tile_list, LV_OBJ_FLAG_SCROLLABLE);
+
     /* 隐藏顶部冗余状态行，仅保留隐藏对象兼容旧 API */
-    s_status=make_label(scr,s_font_20,0x8B949E);
+    s_status=make_label(s_tile_main,s_font_20,0x8B949E);
     lv_obj_add_flag(s_status,LV_OBJ_FLAG_HIDDEN);
 
-    s_battery=make_label(scr,LV_FONT_DEFAULT,0x80FF80);
+    s_battery=make_label(s_tile_main,LV_FONT_DEFAULT,0x80FF80);
     lv_obj_align(s_battery,LV_ALIGN_TOP_RIGHT,-36,16);
     lv_label_set_text(s_battery,"");
 
     s_face = RT_NULL;
 
-    s_activation=make_label(scr,s_font_48,0xFFD24D);
+    s_activation=make_label(s_tile_main,s_font_48,0xFFD24D);
     lv_obj_align(s_activation,LV_ALIGN_CENTER,0,-30);
     lv_obj_add_flag(s_activation,LV_OBJ_FLAG_HIDDEN);
 
     /* 1. 目标听歌软件切换胶囊（24pt 大字 + 4px 字距） */
-    lv_obj_t *btn_app = make_music_btn(scr, "切换软件", s_font_24, 286, 54, 0x1F6FEB, 1, &s_music_app_lbl);
+    lv_obj_t *btn_app = make_music_btn(s_tile_main, "切换软件", s_font_24, 286, 54, 0x1F6FEB, 1, &s_music_app_lbl);
     lv_obj_align(btn_app, LV_ALIGN_TOP_MID, 0, 44);
 
     /* 隐藏暂不展示的曲目标题行 */
-    s_music_title_lbl = make_label(scr, s_font_24, 0xFFFFFF);
+    s_music_title_lbl = make_label(s_tile_main, s_font_24, 0xFFFFFF);
     lv_obj_add_flag(s_music_title_lbl, LV_OBJ_FLAG_HIDDEN);
 
     /* 2. 仅显示音量（24pt 大字清晰居中） */
-    s_music_meta_lbl = make_label(scr, s_font_24, 0x58A6FF);
+    s_music_meta_lbl = make_label(s_tile_main, s_font_24, 0x58A6FF);
     lv_obj_set_width(s_music_meta_lbl, 290);
     lv_label_set_long_mode(s_music_meta_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_music_meta_lbl, LV_ALIGN_TOP_MID, 0, 114);
     lv_label_set_text(s_music_meta_lbl, "音量 --%");
 
     /* 3. 主播控行：大符号按钮 */
-    lv_obj_t *b_prev = make_music_btn(scr, LV_SYMBOL_PREV, LV_FONT_DEFAULT, 88, 72, 0x21262D, 2, RT_NULL);
+    lv_obj_t *b_prev = make_music_btn(s_tile_main, LV_SYMBOL_PREV, LV_FONT_DEFAULT, 88, 72, 0x21262D, 2, RT_NULL);
     lv_obj_align(b_prev, LV_ALIGN_TOP_MID, -100, 166);
 
-    lv_obj_t *b_play = make_music_btn(scr, LV_SYMBOL_PLAY, LV_FONT_DEFAULT, 96, 72, 0x238636, 3, &s_music_play_lbl);
+    lv_obj_t *b_play = make_music_btn(s_tile_main, LV_SYMBOL_PLAY, LV_FONT_DEFAULT, 96, 72, 0x238636, 3, &s_music_play_lbl);
     lv_obj_align(b_play, LV_ALIGN_TOP_MID, 0, 166);
 
-    lv_obj_t *b_next = make_music_btn(scr, LV_SYMBOL_NEXT, LV_FONT_DEFAULT, 88, 72, 0x21262D, 4, RT_NULL);
+    lv_obj_t *b_next = make_music_btn(s_tile_main, LV_SYMBOL_NEXT, LV_FONT_DEFAULT, 88, 72, 0x21262D, 4, RT_NULL);
     lv_obj_align(b_next, LV_ALIGN_TOP_MID, 100, 166);
 
     /* 4. 音量与同步行：简洁 - / 同步 / + */
-    lv_obj_t *b_vdn = make_music_btn(scr, LV_SYMBOL_MINUS, LV_FONT_DEFAULT, 88, 56, 0x30363D, 5, RT_NULL);
+    lv_obj_t *b_vdn = make_music_btn(s_tile_main, LV_SYMBOL_MINUS, LV_FONT_DEFAULT, 88, 56, 0x30363D, 5, RT_NULL);
     lv_obj_align(b_vdn, LV_ALIGN_TOP_MID, -100, 256);
 
-    lv_obj_t *b_sync = make_music_btn(scr, "同步", s_font_20, 96, 56, 0x30363D, 6, RT_NULL);
+    lv_obj_t *b_sync = make_music_btn(s_tile_main, "同步", s_font_20, 96, 56, 0x30363D, 6, RT_NULL);
     lv_obj_align(b_sync, LV_ALIGN_TOP_MID, 0, 256);
 
-    lv_obj_t *b_vup = make_music_btn(scr, LV_SYMBOL_PLUS, LV_FONT_DEFAULT, 88, 56, 0x30363D, 7, RT_NULL);
+    lv_obj_t *b_vup = make_music_btn(s_tile_main, LV_SYMBOL_PLUS, LV_FONT_DEFAULT, 88, 56, 0x30363D, 7, RT_NULL);
     lv_obj_align(b_vup, LV_ALIGN_TOP_MID, 100, 256);
 
     /* 5. 底部简洁语音唤醒提示区 */
-    s_chat=make_label(scr,s_font_20,0x8B949E);
+    s_chat=make_label(s_tile_main,s_font_20,0x8B949E);
     lv_obj_set_size(s_chat,284,60);
     lv_label_set_long_mode(s_chat,LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_chat,LV_ALIGN_BOTTOM_MID,0,-26);
-    lv_label_set_text(s_chat,"喊“小音小音”唤醒，或按 KEY2");
+    lv_label_set_text(s_chat,"喊“小音小音”唤醒，或左滑看歌单");
+
+    /* ==================== 第 2 页：左滑歌曲列表页 ==================== */
+    s_q_header_lbl = make_label(s_tile_list, s_font_20, 0x58A6FF);
+    lv_obj_set_width(s_q_header_lbl, 240);
+    lv_obj_set_style_text_align(s_q_header_lbl, LV_TEXT_ALIGN_LEFT, 0);
+    lv_label_set_long_mode(s_q_header_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s_q_header_lbl, LV_ALIGN_TOP_LEFT, 24, 24);
+    lv_label_set_text(s_q_header_lbl, "当前歌曲列表");
+
+    lv_obj_t *b_qref = make_music_btn(s_tile_list, "刷新", s_font_20, 76, 38, 0x21262D, 8, RT_NULL);
+    lv_obj_align(b_qref, LV_ALIGN_TOP_RIGHT, -22, 18);
+
+    /* 当前播放曲目卡片 */
+    lv_obj_t *now_card = lv_obj_create(s_tile_list);
+    lv_obj_set_size(now_card, 346, 52);
+    lv_obj_align(now_card, LV_ALIGN_TOP_MID, 0, 68);
+    lv_obj_set_style_bg_color(now_card, lv_color_hex(0x161B22), 0);
+    lv_obj_set_style_bg_opa(now_card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(now_card, 14, 0);
+    lv_obj_set_style_border_width(now_card, 1, 0);
+    lv_obj_set_style_border_color(now_card, lv_color_hex(0x1F6FEB), 0);
+    lv_obj_set_style_pad_hor(now_card, 12, 0);
+    lv_obj_remove_flag(now_card, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_q_now_lbl = make_label(now_card, s_font_20, 0xFFFFFF);
+    lv_obj_set_width(s_q_now_lbl, 318);
+    lv_obj_set_style_text_align(s_q_now_lbl, LV_TEXT_ALIGN_LEFT, 0);
+    lv_label_set_long_mode(s_q_now_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s_q_now_lbl, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_label_set_text(s_q_now_lbl, "等待同步当前曲目...");
+
+    /* 可纵向滚动的曲目列表容器 */
+    s_q_list_box = lv_obj_create(s_tile_list);
+    lv_obj_set_size(s_q_list_box, 350, 282);
+    lv_obj_align(s_q_list_box, LV_ALIGN_TOP_MID, 0, 128);
+    lv_obj_set_style_bg_opa(s_q_list_box, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_q_list_box, 0, 0);
+    lv_obj_set_style_pad_all(s_q_list_box, 4, 0);
+    lv_obj_set_style_pad_row(s_q_list_box, 8, 0);
+    lv_obj_set_flex_flow(s_q_list_box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scroll_dir(s_q_list_box, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_q_list_box, LV_SCROLLBAR_MODE_AUTO);
+
+    lv_obj_t *q_hint = make_label(s_tile_list, s_font_20, 0x6E7681);
+    lv_obj_align(q_hint, LV_ALIGN_BOTTOM_MID, 0, -10);
+    lv_label_set_text(q_hint, "右滑返回主控页");
 }
 
 static void apply_msg(ui_msg_t *msg)
@@ -327,6 +479,9 @@ static void apply_msg(ui_msg_t *msg)
         }
         break;
     }
+    case UI_MSG_QUEUE:
+        refresh_queue_list_ui();
+        break;
     case UI_MSG_INFO:
         /* Local diagnostics executed by the LVGL owner, no cross-thread object reads. */
         rt_kprintf("ui ready=%u size=%dx%d processed=%u drop=%u loops=%u blinks=%u bright=%u errors=%u\n",

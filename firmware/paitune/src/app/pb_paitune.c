@@ -17,14 +17,17 @@
 #define PT_MQ_LEN       6
 
 typedef enum {
-    PT_CMD_SYNC = 0,
-    PT_CMD_CTRL = 1,
-    PT_CMD_AI   = 2
+    PT_CMD_SYNC       = 0,
+    PT_CMD_CTRL       = 1,
+    PT_CMD_AI         = 2,
+    PT_CMD_QUEUE      = 3,
+    PT_CMD_PLAY_QUEUE = 4
 } pt_cmd_type_t;
 
 typedef struct {
     uint8_t type;
     int value;
+    int64_t queue_id;
     char action[20];
     char app[MUSIC_PKG_MAX];
     char text[96];
@@ -35,6 +38,7 @@ L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_pt_psram)
 ALIGN(8) static uint8_t s_pt_stack[PT_STACK_SIZE] L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
 ALIGN(4) static uint8_t s_pt_mq_pool[(sizeof(pt_cmd_t) + sizeof(void *)) * PT_MQ_LEN] L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
 static music_fsm_t s_fsm L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
+static music_queue_t s_queue L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
 L2_CACHE_NON_RET_BSS_SECT_END
 
 static struct rt_thread s_pt_thread;
@@ -115,6 +119,38 @@ static void handle_cmd(const pt_cmd_t *cmd)
         pb_ui_set_chat("DeepSeek 正在解析音乐指令...", false);
         rt_snprintf(url, sizeof(url), "http://%s:%d/api/ai", s_host, PT_PORT);
         code = pb_http_post_json(url, req_body, &resp, &resp_len);
+    } else if (cmd->type == PT_CMD_QUEUE) {
+        rt_snprintf(url, sizeof(url), "http://%s:%d/api/queue", s_host, PT_PORT);
+        code = pb_http_get(url, &resp, &resp_len);
+        rt_uint32_t rtt = rt_tick_get_millisecond() - t0;
+        PB_LOGI("cmd=3 action=queue http=%d rtt=%u ms len=%u", code, (unsigned)rtt, (unsigned)resp_len);
+        if (code == 200 && resp) {
+            music_queue_t parsed;
+            if (music_parse_queue_json(resp, &parsed) == 0) {
+                rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+                s_queue = parsed;
+                rt_mutex_release(s_pt_lock);
+                pb_ui_notify_queue_updated();
+            }
+        }
+        if (resp) rt_free(resp);
+        return;
+    } else if (cmd->type == PT_CMD_PLAY_QUEUE) {
+        char target_app[MUSIC_PKG_MAX];
+        rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+        rt_snprintf(target_app, sizeof(target_app), "%s", s_fsm.status.selected_app);
+        int ok = music_fsm_begin_send(&s_fsm);
+        rt_mutex_release(s_pt_lock);
+        if (ok != 0) return;
+        if (music_build_queue_play_json(target_app, cmd->queue_id, req_body, sizeof(req_body)) <= 0) {
+            rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+            music_fsm_on_response(&s_fsm, -2, NULL);
+            rt_mutex_release(s_pt_lock);
+            push_ui_update();
+            return;
+        }
+        rt_snprintf(url, sizeof(url), "http://%s:%d/api/control", s_host, PT_PORT);
+        code = pb_http_post_json(url, req_body, &resp, &resp_len);
     }
 
     rt_uint32_t rtt = rt_tick_get_millisecond() - t0;
@@ -137,6 +173,9 @@ static void handle_cmd(const pt_cmd_t *cmd)
         rt_free(resp);
     }
     push_ui_update();
+    if (cmd->type == PT_CMD_PLAY_QUEUE && rc == 0) {
+        pb_paitune_fetch_queue();
+    }
 }
 
 static void pt_thread_entry(void *param)
@@ -275,6 +314,36 @@ void pb_paitune_get_snapshot(music_fsm_t *out)
     rt_mutex_release(s_pt_lock);
 }
 
+void pb_paitune_fetch_queue(void)
+{
+    if (!s_pt_mq) return;
+    pt_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = PT_CMD_QUEUE;
+    rt_snprintf(cmd.action, sizeof(cmd.action), "queue");
+    (void)rt_mq_send(s_pt_mq, &cmd, sizeof(cmd));
+}
+
+void pb_paitune_play_queue_item(int64_t queue_id)
+{
+    if (!s_pt_mq || queue_id < 0) return;
+    pb_power_kick();
+    pt_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = PT_CMD_PLAY_QUEUE;
+    cmd.queue_id = queue_id;
+    rt_snprintf(cmd.action, sizeof(cmd.action), "play_queue_item");
+    (void)rt_mq_send(s_pt_mq, &cmd, sizeof(cmd));
+}
+
+void pb_paitune_get_queue_snapshot(music_queue_t *out)
+{
+    if (!out || !s_pt_lock) return;
+    rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+    *out = s_queue;
+    rt_mutex_release(s_pt_lock);
+}
+
 /* ==================== MSH 调试与验收命令 ==================== */
 static int cmd_pt_status(int argc, char **argv)
 {
@@ -343,3 +412,21 @@ static int cmd_pt_host(int argc, char **argv)
     return 0;
 }
 MSH_CMD_EXPORT_ALIAS(cmd_pt_host, pt_host, get or set Android companion IP);
+
+static int cmd_pt_queue(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    pb_paitune_fetch_queue();
+    rt_thread_mdelay(450);
+    music_queue_t q;
+    pb_paitune_get_queue_snapshot(&q);
+    rt_kprintf("app=%s source=%s now=%s - %s count=%u\n",
+               q.app_name, q.is_real_queue ? "queue" : "history",
+               q.title, q.artist, (unsigned)q.count);
+    for (uint8_t i = 0; i < q.count; i++) {
+        rt_kprintf("  [%u] id=%lld %s - %s\n", (unsigned)i,
+                   (long long)q.items[i].id, q.items[i].title, q.items[i].artist);
+    }
+    return 0;
+}
+MSH_CMD_EXPORT_ALIAS(cmd_pt_queue, pt_queue, fetch and print current app song list);
