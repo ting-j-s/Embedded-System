@@ -161,7 +161,8 @@ public class PaiTuneHttpService extends Service {
                         req.optString("app", ""),
                         req.optString("action", ""),
                         req.optInt("value", 50),
-                        req.optLong("queue_id", req.optLong("value", -1L)));
+                        req.optLong("queue_id", req.optLong("value", -1L)),
+                        req.optString("title", ""));
                 if (!resp.optBoolean("ok", false)) statusCode = 400;
             } else if ("POST".equals(method) && "/api/ai".equals(path)) {
                 JSONObject req = bodyStr.isEmpty() ? new JSONObject() : new JSONObject(bodyStr);

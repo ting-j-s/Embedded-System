@@ -441,6 +441,69 @@ public final class MediaControlHub {
         return root;
     }
 
+    private static boolean titleMatches(String cur, String target) {
+        if (cur == null || target == null) return false;
+        String c = cur.trim();
+        String t = target.trim();
+        if (c.isEmpty() || t.isEmpty()) return false;
+        return c.equalsIgnoreCase(t) || c.startsWith(t) || t.startsWith(c);
+    }
+
+    private static String waitForTitleChange(MediaController target, String prevTitle, int timeoutMs) {
+        int waited = 0;
+        String cur = prevTitle;
+        while (waited < timeoutMs) {
+            try {
+                Thread.sleep(75);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            waited += 75;
+            cur = safeMeta(target.getMetadata(), MediaMetadata.METADATA_KEY_TITLE);
+            if (cur != null && !cur.isEmpty() && !cur.equals(prevTitle)) {
+                return cur;
+            }
+        }
+        return cur != null ? cur : "";
+    }
+
+    private static boolean seekHistoryTitle(Context ctx, MediaController target, String targetTitle, int hintIndex) {
+        MediaController.TransportControls tc = target.getTransportControls();
+        String cur = safeMeta(target.getMetadata(), MediaMetadata.METADATA_KEY_TITLE);
+        if (titleMatches(cur, targetTitle)) {
+            if (!isPlaying(target)) tc.play();
+            return true;
+        }
+        int maxBack = Math.min(Math.max(hintIndex + 2, 4), 8);
+        int backSteps = 0;
+        for (int i = 0; i < maxBack; i++) {
+            String prev = cur;
+            tc.skipToPrevious();
+            backSteps++;
+            cur = waitForTitleChange(target, prev, 600);
+            if (titleMatches(cur, targetTitle)) {
+                if (!isPlaying(target)) tc.play();
+                log("[" + getAppLabel(ctx, target.getPackageName()) + "] 后台回跳 " + backSteps + " 首命中: " + cur);
+                return true;
+            }
+        }
+        // 若往回未命中（例如此前已回跳到旧歌，现需往前跳），尝试向前步进匹配
+        int maxFwd = Math.min(backSteps + 4, 10);
+        for (int i = 0; i < maxFwd; i++) {
+            String prev = cur;
+            tc.skipToNext();
+            cur = waitForTitleChange(target, prev, 600);
+            if (titleMatches(cur, targetTitle)) {
+                if (!isPlaying(target)) tc.play();
+                log("[" + getAppLabel(ctx, target.getPackageName()) + "] 后台前跳 " + (i + 1) + " 首命中: " + cur);
+                return true;
+            }
+        }
+        log("[" + getAppLabel(ctx, target.getPackageName()) + "] 未在前后切歌范围内定位到: " + targetTitle);
+        return false;
+    }
+
     private static void dispatchGlobalMediaKey(Context ctx, int keyCode) {
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         if (am == null) return;
@@ -529,10 +592,10 @@ public final class MediaControlHub {
     }
 
     public static JSONObject executeControl(Context ctx, String appQuery, String action, int value) {
-        return executeControl(ctx, appQuery, action, value, -1L);
+        return executeControl(ctx, appQuery, action, value, -1L, "");
     }
 
-    public static JSONObject executeControl(Context ctx, String appQuery, String action, int value, long queueId) {
+    public static JSONObject executeControl(Context ctx, String appQuery, String action, int value, long queueId, String targetTitle) {
         JSONObject resp = new JSONObject();
         try {
             if (action == null || action.trim().isEmpty()) {
@@ -606,7 +669,7 @@ public final class MediaControlHub {
                 // 任何播放/暂停/上下首/点歌指令都先强制停掉其他音乐进程，确保单源互斥
                 if ("play".equals(act) || "pause".equals(act) || "play_pause".equals(act)
                         || "next".equals(act) || "prev".equals(act) || "previous".equals(act)
-                        || "play_queue_item".equals(act)) {
+                        || "play_queue_item".equals(act) || "play_history_title".equals(act)) {
                     forceStopOtherPlayers(ctx, list, target.getPackageName());
                 }
                 switch (act) {
@@ -646,6 +709,16 @@ public final class MediaControlHub {
                         } else {
                             resp.put("ok", false);
                             resp.put("error", "invalid queue_id");
+                            return resp;
+                        }
+                        break;
+                    case "play_history_title":
+                        if (targetTitle != null && !targetTitle.trim().isEmpty()) {
+                            seekHistoryTitle(ctx, target, targetTitle.trim(), Math.max(value, 1));
+                            expectedPlaying = Boolean.TRUE;
+                        } else {
+                            resp.put("ok", false);
+                            resp.put("error", "missing title");
                             return resp;
                         }
                         break;
