@@ -12,7 +12,7 @@
 #include "pb_log.h"
 
 #define PT_PORT         18080
-#define PT_STACK_SIZE   4096
+#define PT_STACK_SIZE   6144
 #define PT_THREAD_PRIO  16
 #define PT_MQ_LEN       6
 
@@ -39,6 +39,7 @@ ALIGN(8) static uint8_t s_pt_stack[PT_STACK_SIZE] L2_CACHE_NON_RET_BSS_SECT(pb_p
 ALIGN(4) static uint8_t s_pt_mq_pool[(sizeof(pt_cmd_t) + sizeof(void *)) * PT_MQ_LEN] L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
 static music_fsm_t s_fsm L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
 static music_queue_t s_queue L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
+static music_queue_t s_queue_parse_buf L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
 L2_CACHE_NON_RET_BSS_SECT_END
 
 static struct rt_thread s_pt_thread;
@@ -125,10 +126,9 @@ static void handle_cmd(const pt_cmd_t *cmd)
         rt_uint32_t rtt = rt_tick_get_millisecond() - t0;
         PB_LOGI("cmd=3 action=queue http=%d rtt=%u ms len=%u", code, (unsigned)rtt, (unsigned)resp_len);
         if (code == 200 && resp) {
-            music_queue_t parsed;
-            if (music_parse_queue_json(resp, &parsed) == 0) {
+            if (music_parse_queue_json(resp, &s_queue_parse_buf) == 0) {
                 rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
-                s_queue = parsed;
+                s_queue = s_queue_parse_buf;
                 rt_mutex_release(s_pt_lock);
                 pb_ui_notify_queue_updated();
             }
@@ -418,15 +418,15 @@ static int cmd_pt_queue(int argc, char **argv)
     (void)argc; (void)argv;
     pb_paitune_fetch_queue();
     rt_thread_mdelay(450);
-    music_queue_t q;
-    pb_paitune_get_queue_snapshot(&q);
+    rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
     rt_kprintf("app=%s source=%s now=%s - %s count=%u\n",
-               q.app_name, q.is_real_queue ? "queue" : "history",
-               q.title, q.artist, (unsigned)q.count);
-    for (uint8_t i = 0; i < q.count; i++) {
+               s_queue.app_name, s_queue.is_real_queue ? "queue" : "history",
+               s_queue.title, s_queue.artist, (unsigned)s_queue.count);
+    for (uint8_t i = 0; i < s_queue.count; i++) {
         rt_kprintf("  [%u] id=%lld %s - %s\n", (unsigned)i,
-                   (long long)q.items[i].id, q.items[i].title, q.items[i].artist);
+                   (long long)s_queue.items[i].id, s_queue.items[i].title, s_queue.items[i].artist);
     }
+    rt_mutex_release(s_pt_lock);
     return 0;
 }
 MSH_CMD_EXPORT_ALIAS(cmd_pt_queue, pt_queue, fetch and print current app song list);

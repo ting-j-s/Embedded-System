@@ -262,24 +262,24 @@ int music_parse_queue_json(const char *json, music_queue_t *out)
         return -1;
     }
 
-    music_queue_t tmp;
-    memset(&tmp, 0, sizeof(tmp));
+    /* 直接写入调用方缓冲区（避免在 MCU 线程栈上分配 ~1.7KB 临时结构体导致栈溢出） */
+    memset(out, 0, sizeof(*out));
 
     char src_buf[16];
     src_buf[0] = '\0';
     if (extract_json_string(json, end, "source", src_buf, sizeof(src_buf)) == 0
         && strcmp(src_buf, "queue") == 0) {
-        tmp.is_real_queue = true;
+        out->is_real_queue = true;
     }
-    (void)extract_json_string(json, end, "selected_name", tmp.app_name, sizeof(tmp.app_name));
-    (void)extract_json_string(json, end, "title", tmp.title, sizeof(tmp.title));
-    (void)extract_json_string(json, end, "artist", tmp.artist, sizeof(tmp.artist));
-    (void)extract_json_bool(json, end, "playing", &tmp.playing);
+    (void)extract_json_string(json, end, "selected_name", out->app_name, sizeof(out->app_name));
+    (void)extract_json_string(json, end, "title", out->title, sizeof(out->title));
+    (void)extract_json_string(json, end, "artist", out->artist, sizeof(out->artist));
+    (void)extract_json_bool(json, end, "playing", &out->playing);
 
     const char *items_v = find_key_val(json, end, "items");
     if (items_v != NULL && items_v < end && *items_v == '[') {
         const char *p = items_v + 1;
-        while (p < end && *p != ']' && tmp.count < MUSIC_MAX_QUEUE) {
+        while (p < end && *p != ']' && out->count < MUSIC_MAX_QUEUE) {
             const char *obj_s = (const char *)memchr(p, '{', (size_t)(end - p));
             const char *arr_e = (const char *)memchr(p, ']', (size_t)(end - p));
             if (obj_s == NULL || (arr_e != NULL && arr_e < obj_s)) {
@@ -289,19 +289,18 @@ int music_parse_queue_json(const char *json, music_queue_t *out)
             if (obj_e == NULL) {
                 break;
             }
-            music_queue_item_t *qi = &tmp.items[tmp.count];
+            music_queue_item_t *qi = &out->items[out->count];
             qi->id = -1;
             if (extract_json_string(obj_s, obj_e, "title", qi->title, sizeof(qi->title)) == 0
                 && qi->title[0] != '\0') {
                 (void)extract_json_string(obj_s, obj_e, "artist", qi->artist, sizeof(qi->artist));
                 (void)extract_json_i64(obj_s, obj_e, "id", &qi->id);
-                tmp.count++;
+                out->count++;
             }
             p = obj_e + 1;
         }
     }
 
-    *out = tmp;
     return 0;
 }
 
