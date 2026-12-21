@@ -645,10 +645,11 @@ static void ui_thread_entry(void *param)
     ui_msg_t msg;
     if (littlevgl2rtt_init("lcd")!=RT_EOK)
     { PB_LOGE("littlevgl2rtt_init failed, UI disabled"); goto failed; }
-    s_font_20=lv_tiny_ttf_create_data(pb_font_cn,pb_font_cn_size,20);
-    s_font_24=lv_tiny_ttf_create_data(pb_font_cn,pb_font_cn_size,24);
-    s_font_48=s_font_24;
-    if (!s_font_20 || !s_font_24)
+    /* 复用单一 22pt TinyTTF 实例，立省 ~25KB 内部 SRAM 防止语音+歌单并发 OOM 卡死 */
+    s_font_20=lv_tiny_ttf_create_data(pb_font_cn,pb_font_cn_size,22);
+    s_font_24=s_font_20;
+    s_font_48=s_font_20;
+    if (!s_font_20)
     { PB_LOGE("Chinese font allocation failed, UI disabled"); goto failed; }
     build_screen();
     s_lcd=rt_device_find("lcd");
