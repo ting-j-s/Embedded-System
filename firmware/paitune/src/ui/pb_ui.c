@@ -14,13 +14,14 @@
 #include "pb_ui.h"
 #include "pb_ui_face.h"
 #include "pb_paitune.h"
+#include "pb_power.h"
 #include "mem_section.h"
 
 #define UI_MAX_IDLE_MS 30
 #define UI_QUEUE_LEN 32
 typedef enum { UI_MSG_STATUS, UI_MSG_EMOTION, UI_MSG_CHAT, UI_MSG_ACTIVATION,
                UI_MSG_BRIGHTNESS, UI_MSG_BATTERY, UI_MSG_INFO, UI_MSG_MUSIC,
-               UI_MSG_QUEUE } ui_msg_type_t;
+               UI_MSG_QUEUE, UI_MSG_SCREEN } ui_msg_type_t;
 typedef struct {
     char app_name[48];
     char title[96];
@@ -35,10 +36,13 @@ static rt_mq_t s_ui_mq;
 #define UI_MAX_Q_ROWS 6
 static lv_obj_t *s_status, *s_battery, *s_face, *s_activation, *s_chat;
 static lv_obj_t *s_music_app_lbl, *s_music_title_lbl, *s_music_meta_lbl, *s_music_play_lbl;
-static lv_obj_t *s_tileview, *s_tile_main, *s_tile_list;
+static lv_obj_t *s_tileview, *s_tile_main, *s_tile_list, *s_sleep_overlay;
 static lv_obj_t *s_q_header_lbl, *s_q_now_lbl, *s_q_list_box, *s_q_empty_lbl;
 static lv_obj_t *s_q_row_btns[UI_MAX_Q_ROWS];
 static lv_obj_t *s_q_row_lbls[UI_MAX_Q_ROWS];
+static bool s_sleeping;
+static unsigned int s_saved_bright = 50;
+static uint32_t s_last_tap_ms;
 L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_ui_q_psram)
 static music_queue_t s_ui_q L2_CACHE_NON_RET_BSS_SECT(pb_ui_q_psram);
 L2_CACHE_NON_RET_BSS_SECT_END
@@ -116,15 +120,11 @@ void pb_ui_notify_queue_updated(void)
 }
 void pb_ui_screen_off(void)
 {
-#ifdef GUI_APP_PM
-    if (s_pm_ready) gui_pm_fsm(GUI_PM_ACTION_SLEEP);
-#endif
+    ui_post(UI_MSG_SCREEN, 0, 0, RT_NULL);
 }
 void pb_ui_screen_on(void)
 {
-#ifdef GUI_APP_PM
-    if (s_pm_ready) gui_pm_fsm(GUI_PM_ACTION_WAKEUP);
-#endif
+    ui_post(UI_MSG_SCREEN, 1, 0, RT_NULL);
 }
 #ifdef GUI_APP_PM
 static void on_gui_pm_event(gui_pm_event_type_t event)
@@ -180,9 +180,33 @@ static void on_music_btn_cb(lv_event_t *e)
 static void on_tile_changed_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    pb_power_kick();
     lv_obj_t *act = lv_tileview_get_tile_active(s_tileview);
     if (act == s_tile_list) {
         pb_paitune_fetch_queue();
+    }
+}
+
+static void on_main_gesture_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_GESTURE) return;
+    if (s_sleeping) return;
+    if (lv_tileview_get_tile_active(s_tileview) != s_tile_main) return;
+    if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_BOTTOM) {
+        lv_indev_wait_release(lv_indev_active());
+        pb_power_sleep_now();
+    }
+}
+
+static void on_sleep_overlay_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    uint32_t now = (uint32_t)rt_tick_get_millisecond();
+    if (s_last_tap_ms != 0U && (uint32_t)(now - s_last_tap_ms) <= 450U) {
+        s_last_tap_ms = 0U;
+        pb_power_kick();
+    } else {
+        s_last_tap_ms = now;
     }
 }
 
@@ -284,6 +308,7 @@ static void build_screen(void)
     s_tile_list = lv_tileview_add_tile(s_tileview, 1, 0, LV_DIR_LEFT);
     lv_obj_remove_flag(s_tile_main, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(s_tile_list, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(s_tile_main, on_main_gesture_cb, LV_EVENT_GESTURE, RT_NULL);
 
     /* 隐藏顶部冗余状态行，仅保留隐藏对象兼容旧 API */
     s_status=make_label(s_tile_main,s_font_20,0x8B949E);
@@ -415,6 +440,19 @@ static void build_screen(void)
     lv_obj_t *q_hint = make_label(s_tile_list, s_font_20, 0x6E7681);
     lv_obj_align(q_hint, LV_ALIGN_BOTTOM_MID, 0, -10);
     lv_label_set_text(q_hint, "右滑返回主控页");
+
+    /* 全屏纯黑软息屏遮罩（AMOLED 像素不发光 + 保留触摸芯片以支持双击唤醒） */
+    s_sleep_overlay = lv_obj_create(scr);
+    lv_obj_set_size(s_sleep_overlay, 390, 450);
+    lv_obj_set_pos(s_sleep_overlay, 0, 0);
+    lv_obj_set_style_bg_color(s_sleep_overlay, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(s_sleep_overlay, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_sleep_overlay, 0, 0);
+    lv_obj_set_style_radius(s_sleep_overlay, 0, 0);
+    lv_obj_remove_flag(s_sleep_overlay, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_sleep_overlay, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_sleep_overlay, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_sleep_overlay, on_sleep_overlay_cb, LV_EVENT_CLICKED, RT_NULL);
 }
 
 static void apply_msg(ui_msg_t *msg)
@@ -497,6 +535,28 @@ static void apply_msg(ui_msg_t *msg)
     case UI_MSG_QUEUE:
         refresh_queue_list_ui();
         break;
+    case UI_MSG_SCREEN:
+    {
+        bool on = (msg->flag != 0);
+        rt_device_t lcd = rt_device_find("lcd");
+        if (!on) {
+            if (s_bright > 0) s_saved_bright = s_bright;
+            s_sleeping = true;
+            s_last_tap_ms = 0U;
+            if (s_sleep_overlay) lv_obj_remove_flag(s_sleep_overlay, LV_OBJ_FLAG_HIDDEN);
+            uint8_t zero = 0;
+            if (lcd) rt_device_control(lcd, RTGRAPHIC_CTRL_SET_BRIGHTNESS, &zero);
+            s_bright = 0;
+        } else {
+            s_sleeping = false;
+            s_last_tap_ms = 0U;
+            if (s_sleep_overlay) lv_obj_add_flag(s_sleep_overlay, LV_OBJ_FLAG_HIDDEN);
+            uint8_t pct = (uint8_t)(s_saved_bright > 0 ? s_saved_bright : 50);
+            if (lcd) rt_device_control(lcd, RTGRAPHIC_CTRL_SET_BRIGHTNESS, &pct);
+            s_bright = pct;
+        }
+        break;
+    }
     case UI_MSG_INFO:
         /* Local diagnostics executed by the LVGL owner, no cross-thread object reads. */
         rt_kprintf("ui ready=%u size=%dx%d processed=%u drop=%u loops=%u blinks=%u bright=%u errors=%u\n",
