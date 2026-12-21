@@ -423,8 +423,8 @@ static int cmd_pt_queue(int argc, char **argv)
                s_queue.app_name, s_queue.is_real_queue ? "queue" : "history",
                s_queue.title, s_queue.artist, (unsigned)s_queue.count);
     for (uint8_t i = 0; i < s_queue.count; i++) {
-        rt_kprintf("  [%u] id=%lld %s - %s\n", (unsigned)i,
-                   (long long)s_queue.items[i].id, s_queue.items[i].title, s_queue.items[i].artist);
+        rt_kprintf("  [%u] id=%d %s - %s\n", (unsigned)i,
+                   (int)s_queue.items[i].id, s_queue.items[i].title, s_queue.items[i].artist);
     }
     rt_mutex_release(s_pt_lock);
     return 0;
