@@ -10,8 +10,10 @@ import android.content.pm.ResolveInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
+import android.media.session.MediaSession;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.Build;
@@ -41,6 +43,55 @@ public final class MediaControlHub {
     private static volatile String sSelectedPackage = "";
     private static final Deque<String> sLogs = new ArrayDeque<>();
     private static final int MAX_LOGS = 40;
+    private static final int MAX_QUEUE_ITEMS = 12;
+
+    private static final class TrackEntry {
+        final String title;
+        final String artist;
+        TrackEntry(String t, String a) { this.title = t; this.artist = a; }
+    }
+
+    private static final Map<String, Deque<TrackEntry>> sHistory = new LinkedHashMap<>();
+
+    private static synchronized void recordTrack(String pkg, String title, String artist) {
+        if (pkg == null || pkg.isEmpty() || title == null || title.trim().isEmpty()) return;
+        String t = title.trim();
+        String a = artist != null ? artist.trim() : "";
+        Deque<TrackEntry> q = sHistory.get(pkg);
+        if (q == null) {
+            q = new ArrayDeque<>();
+            sHistory.put(pkg, q);
+        }
+        TrackEntry head = q.peekFirst();
+        if (head != null && head.title.equals(t) && head.artist.equals(a)) return;
+        java.util.Iterator<TrackEntry> it = q.iterator();
+        while (it.hasNext()) {
+            TrackEntry e = it.next();
+            if (e.title.equals(t) && e.artist.equals(a)) {
+                it.remove();
+                break;
+            }
+        }
+        q.addFirst(new TrackEntry(t, a));
+        while (q.size() > MAX_QUEUE_ITEMS) {
+            q.removeLast();
+        }
+    }
+
+    private static synchronized List<TrackEntry> snapshotHistory(String pkg) {
+        List<TrackEntry> out = new ArrayList<>();
+        if (pkg == null || pkg.isEmpty()) return out;
+        Deque<TrackEntry> q = sHistory.get(pkg);
+        if (q != null) out.addAll(q);
+        return out;
+    }
+
+    private static String clipStr(String s, int maxChars) {
+        if (s == null) return "";
+        String trimmed = s.trim();
+        if (trimmed.length() <= maxChars) return trimmed;
+        return trimmed.substring(0, maxChars);
+    }
 
     private static final String[][] KNOWN_MUSIC_APPS = new String[][] {
             {"com.netease.cloudmusic", "网易云音乐"},
@@ -320,11 +371,14 @@ public final class MediaControlHub {
             Map<String, JSONObject> merged = new LinkedHashMap<>();
             for (MediaController mc : list) {
                 MediaMetadata md = mc.getMetadata();
+                String t = safeMeta(md, MediaMetadata.METADATA_KEY_TITLE);
+                String a = safeMeta(md, MediaMetadata.METADATA_KEY_ARTIST);
+                recordTrack(mc.getPackageName(), t, a);
                 JSONObject item = new JSONObject();
                 item.put("package", mc.getPackageName());
                 item.put("name", getAppLabel(ctx, mc.getPackageName()));
-                item.put("title", safeMeta(md, MediaMetadata.METADATA_KEY_TITLE));
-                item.put("artist", safeMeta(md, MediaMetadata.METADATA_KEY_ARTIST));
+                item.put("title", t);
+                item.put("artist", a);
                 item.put("playing", isPlaying(mc));
                 item.put("session_active", true);
                 merged.put(mc.getPackageName(), item);
@@ -395,7 +449,90 @@ public final class MediaControlHub {
         am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
     }
 
+    public static JSONObject buildQueueJson(Context ctx) {
+        JSONObject root = new JSONObject();
+        try {
+            List<MediaController> list = getActiveControllers(ctx);
+            MediaController active = resolveController(ctx, list, null, true);
+
+            String pkg = "";
+            String appName = "";
+            String nowTitle = "";
+            String nowArtist = "";
+            boolean playing = false;
+            String source = "history";
+            JSONArray items = new JSONArray();
+
+            if (active != null) {
+                pkg = active.getPackageName();
+                appName = getAppLabel(ctx, pkg);
+                MediaMetadata md = active.getMetadata();
+                nowTitle = clipStr(safeMeta(md, MediaMetadata.METADATA_KEY_TITLE), 48);
+                nowArtist = clipStr(safeMeta(md, MediaMetadata.METADATA_KEY_ARTIST), 32);
+                playing = isPlaying(active);
+                recordTrack(pkg, nowTitle, nowArtist);
+
+                List<MediaSession.QueueItem> q = null;
+                try {
+                    q = active.getQueue();
+                } catch (Exception ignored) {}
+
+                if (q != null && !q.isEmpty()) {
+                    source = "queue";
+                    int count = Math.min(q.size(), MAX_QUEUE_ITEMS);
+                    for (int i = 0; i < count; i++) {
+                        MediaSession.QueueItem qi = q.get(i);
+                        MediaDescription desc = qi != null ? qi.getDescription() : null;
+                        String qt = (desc != null && desc.getTitle() != null) ? clipStr(desc.getTitle().toString(), 48) : "";
+                        String qa = (desc != null && desc.getSubtitle() != null) ? clipStr(desc.getSubtitle().toString(), 32) : "";
+                        if (qt.isEmpty()) continue;
+                        JSONObject row = new JSONObject();
+                        row.put("id", qi.getQueueId());
+                        row.put("title", qt);
+                        row.put("artist", qa);
+                        items.put(row);
+                    }
+                }
+            } else if (sSelectedPackage != null && !sSelectedPackage.isEmpty()) {
+                pkg = sSelectedPackage;
+                appName = getAppLabel(ctx, pkg);
+            }
+
+            if (items.length() == 0 && !pkg.isEmpty()) {
+                source = "history";
+                List<TrackEntry> hist = snapshotHistory(pkg);
+                for (TrackEntry e : hist) {
+                    JSONObject row = new JSONObject();
+                    row.put("id", -1);
+                    row.put("title", clipStr(e.title, 48));
+                    row.put("artist", clipStr(e.artist, 32));
+                    items.put(row);
+                }
+            }
+
+            root.put("ok", true);
+            root.put("selected_app", pkg);
+            root.put("selected_name", appName);
+            root.put("title", nowTitle);
+            root.put("artist", nowArtist);
+            root.put("playing", playing);
+            root.put("source", source);
+            root.put("items", items);
+            log("查询歌曲列表 [" + (appName.isEmpty() ? "无" : appName) + "] source=" + source + " count=" + items.length());
+        } catch (Exception e) {
+            try {
+                root.put("ok", false);
+                root.put("error", e.getMessage());
+            } catch (Exception ignored) {}
+        }
+        return root;
+    }
+
     public static JSONObject executeControl(Context ctx, String appQuery, String action, int value) {
+        return executeControl(ctx, appQuery, action, value, -1L);
+    }
+
+    public static JSONObject executeControl(Context ctx, String appQuery, String action, int value, long queueId) {
         JSONObject resp = new JSONObject();
         try {
             if (action == null || action.trim().isEmpty()) {
@@ -466,9 +603,10 @@ public final class MediaControlHub {
                 MediaController.TransportControls tc = target.getTransportControls();
                 String appName = getAppLabel(ctx, target.getPackageName());
                 boolean wasPlaying = isPlaying(target);
-                // 任何播放/暂停/上下首指令都先强制停掉其他音乐进程，确保单源互斥
+                // 任何播放/暂停/上下首/点歌指令都先强制停掉其他音乐进程，确保单源互斥
                 if ("play".equals(act) || "pause".equals(act) || "play_pause".equals(act)
-                        || "next".equals(act) || "prev".equals(act) || "previous".equals(act)) {
+                        || "next".equals(act) || "prev".equals(act) || "previous".equals(act)
+                        || "play_queue_item".equals(act)) {
                     forceStopOtherPlayers(ctx, list, target.getPackageName());
                 }
                 switch (act) {
@@ -499,6 +637,17 @@ public final class MediaControlHub {
                         tc.skipToPrevious();
                         if (!wasPlaying) tc.play();
                         expectedPlaying = Boolean.TRUE;
+                        break;
+                    case "play_queue_item":
+                        if (queueId >= 0) {
+                            tc.skipToQueueItem(queueId);
+                            tc.play();
+                            expectedPlaying = Boolean.TRUE;
+                        } else {
+                            resp.put("ok", false);
+                            resp.put("error", "invalid queue_id");
+                            return resp;
+                        }
                         break;
                     default:
                         resp.put("ok", false);

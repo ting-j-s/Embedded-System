@@ -152,13 +152,16 @@ public class PaiTuneHttpService extends Service {
                 resp = new JSONObject().put("ok", true).put("service", "PaiTune").put("port", PORT);
             } else if ("GET".equals(method) && "/api/status".equals(path)) {
                 resp = MediaControlHub.buildStatusJson(this);
+            } else if ("GET".equals(method) && "/api/queue".equals(path)) {
+                resp = MediaControlHub.buildQueueJson(this);
             } else if ("POST".equals(method) && "/api/control".equals(path)) {
                 JSONObject req = bodyStr.isEmpty() ? new JSONObject() : new JSONObject(bodyStr);
                 resp = MediaControlHub.executeControl(
                         this,
                         req.optString("app", ""),
                         req.optString("action", ""),
-                        req.optInt("value", 50));
+                        req.optInt("value", 50),
+                        req.optLong("queue_id", req.optLong("value", -1L)));
                 if (!resp.optBoolean("ok", false)) statusCode = 400;
             } else if ("POST".equals(method) && "/api/ai".equals(path)) {
                 JSONObject req = bodyStr.isEmpty() ? new JSONObject() : new JSONObject(bodyStr);
