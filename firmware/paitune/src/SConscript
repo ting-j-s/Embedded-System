@@ -1,0 +1,25 @@
+import os
+from building import *
+
+cwd = GetCurrentDir()
+src = Glob('*.c')
+path = [cwd]
+for d in sorted(os.listdir(cwd)):
+    sub = os.path.join(cwd, d)
+    if os.path.isdir(sub):
+        src += Glob(os.path.join(d, '*.c'))
+        path.append(sub)
+
+if GetDepend(['PKG_USING_LITTLEVGL2RTT']):
+    custom_ttf = os.path.join(cwd, 'ui', 'paitune_cjk_jp.ttf')
+    if os.path.exists(custom_ttf):
+        ttf = custom_ttf
+    else:
+        ttf = os.path.join(os.getenv('SIFLI_SDK'), 'example', 'multimedia', 'lvgl',
+                           'lvgl_v8_freetype', 'disk', 'font',
+                           'DroidSansFallback_Simplified.ttf')
+    src = [f for f in src if not str(f).endswith('pb_font_cn.c')]
+    src += Env.ConvertFont(ttf, 'pb_font_cn')
+
+group = DefineGroup('Applications', src, depend=[''], CPPPATH=path)
+Return('group')
