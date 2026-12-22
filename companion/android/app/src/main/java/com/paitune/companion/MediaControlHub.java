@@ -475,25 +475,25 @@ public final class MediaControlHub {
             if (!isPlaying(target)) tc.play();
             return true;
         }
-        int maxBack = Math.min(Math.max(hintIndex + 2, 4), 8);
+        int maxBack = 11;
         int backSteps = 0;
         for (int i = 0; i < maxBack; i++) {
             String prev = cur;
             tc.skipToPrevious();
             backSteps++;
-            cur = waitForTitleChange(target, prev, 600);
+            cur = waitForTitleChange(target, prev, 850);
             if (titleMatches(cur, targetTitle)) {
                 if (!isPlaying(target)) tc.play();
                 log("[" + getAppLabel(ctx, target.getPackageName()) + "] 后台回跳 " + backSteps + " 首命中: " + cur);
                 return true;
             }
         }
-        // 若往回未命中（例如此前已回跳到旧歌，现需往前跳），尝试向前步进匹配
-        int maxFwd = Math.min(backSteps + 4, 10);
+        // 若往回未命中（例如此前已回跳到旧歌，现需往前跳），尝试向前步进匹配（保底 11 步）
+        int maxFwd = 11;
         for (int i = 0; i < maxFwd; i++) {
             String prev = cur;
             tc.skipToNext();
-            cur = waitForTitleChange(target, prev, 600);
+            cur = waitForTitleChange(target, prev, 850);
             if (titleMatches(cur, targetTitle)) {
                 if (!isPlaying(target)) tc.play();
                 log("[" + getAppLabel(ctx, target.getPackageName()) + "] 后台前跳 " + (i + 1) + " 首命中: " + cur);
