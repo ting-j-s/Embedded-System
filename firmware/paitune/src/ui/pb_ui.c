@@ -628,8 +628,8 @@ static void build_screen(void)
     s_tap_timer = lv_timer_create(on_sleep_tap_timer_cb, 380, RT_NULL);
     if (s_tap_timer) lv_timer_pause(s_tap_timer);
 
-    /* 歌词页自动轮询定时器（1.5s 刷新一次，仅在歌词页且亮屏时运行） */
-    s_lyric_timer = lv_timer_create(on_lyric_timer_cb, 1500, RT_NULL);
+    /* 歌词页自动轮询定时器（2s 刷新一次，仅在歌词页且亮屏时运行） */
+    s_lyric_timer = lv_timer_create(on_lyric_timer_cb, 2000, RT_NULL);
     if (s_lyric_timer) lv_timer_pause(s_lyric_timer);
 
     /* 25ms 轮询触摸输入状态与坐标，100% 捕获滑动与息屏连击（不受 tileview 吞事件影响） */
@@ -754,8 +754,8 @@ static void ui_thread_entry(void *param)
     ui_msg_t msg;
     if (littlevgl2rtt_init("lcd")!=RT_EOK)
     { PB_LOGE("littlevgl2rtt_init failed, UI disabled"); goto failed; }
-    /* 复用单一 20pt TinyTTF 实例，字形清晰不重叠且立省 ~26KB 内部 SRAM */
-    s_font_20=lv_tiny_ttf_create_data(pb_font_cn,pb_font_cn_size,20);
+    /* 复用单一 20pt TinyTTF 实例并硬性限制字形缓存上限为 48 字，彻底防止滚动歌词撑爆内部 SRAM */
+    s_font_20=lv_tiny_ttf_create_data_ex(pb_font_cn,pb_font_cn_size,20,LV_FONT_KERNING_NONE,48);
     s_font_24=s_font_20;
     s_font_48=s_font_20;
     if (!s_font_20)

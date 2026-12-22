@@ -51,6 +51,7 @@ static struct rt_thread s_pt_thread;
 static struct rt_messagequeue s_pt_mq_obj;
 static rt_mq_t s_pt_mq;
 static rt_mutex_t s_pt_lock;
+static volatile bool s_lyric_inflight;
 static char s_host[32] = "192.168.44.1";
 
 static void push_ui_update(void)
@@ -178,6 +179,7 @@ static void handle_cmd(const pt_cmd_t *cmd)
             }
         }
         if (resp) rt_free(resp);
+        s_lyric_inflight = false;
         return;
     } else if (cmd->type == PT_CMD_PLAY_QUEUE) {
         char target_app[MUSIC_PKG_MAX];
@@ -459,12 +461,15 @@ void pb_paitune_get_queue_snapshot(music_queue_t *out)
 
 void pb_paitune_fetch_lyric(void)
 {
-    if (!s_pt_mq || !pb_net_is_up()) return;
+    if (!s_pt_mq || !pb_net_is_up() || s_lyric_inflight) return;
+    s_lyric_inflight = true;
     pt_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = PT_CMD_LYRIC;
     rt_snprintf(cmd.action, sizeof(cmd.action), "lyric");
-    (void)rt_mq_send(s_pt_mq, &cmd, sizeof(cmd));
+    if (rt_mq_send(s_pt_mq, &cmd, sizeof(cmd)) != RT_EOK) {
+        s_lyric_inflight = false;
+    }
 }
 
 void pb_paitune_get_lyric_snapshot(music_lyric_t *out)
