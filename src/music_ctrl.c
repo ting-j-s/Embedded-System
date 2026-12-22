@@ -304,6 +304,31 @@ int music_parse_queue_json(const char *json, music_queue_t *out)
     return 0;
 }
 
+int music_parse_lyric_json(const char *json, music_lyric_t *out)
+{
+    if (json == NULL || out == NULL) {
+        return -1;
+    }
+    size_t len = strlen(json);
+    const char *end = json + len;
+
+    bool ok = false;
+    if (extract_json_bool(json, end, "ok", &ok) != 0 || !ok) {
+        return -1;
+    }
+
+    memset(out, 0, sizeof(*out));
+    (void)extract_json_bool(json, end, "found", &out->found);
+    (void)extract_json_bool(json, end, "playing", &out->playing);
+    (void)extract_json_string(json, end, "app", out->app_name, sizeof(out->app_name));
+    (void)extract_json_string(json, end, "title", out->title, sizeof(out->title));
+    (void)extract_json_string(json, end, "artist", out->artist, sizeof(out->artist));
+    (void)extract_json_string(json, end, "prev", out->prev, sizeof(out->prev));
+    (void)extract_json_string(json, end, "line", out->line, sizeof(out->line));
+    (void)extract_json_string(json, end, "next", out->next, sizeof(out->next));
+    return 0;
+}
+
 int music_build_queue_play_json(const char *app, int64_t queue_id, char *out_buf, size_t out_size)
 {
     if (queue_id < 0 || out_buf == NULL || out_size < 48U) {

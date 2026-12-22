@@ -151,6 +151,23 @@ static void test_parse_queue_json_and_build_play(void)
     MU_EQ_INT(-1, music_build_history_play_json("com.kugou.android", "", 1, req, sizeof(req)));
 }
 
+static void test_parse_lyric_json(void)
+{
+    const char *lyr_json =
+        "{\"ok\":true,\"found\":true,\"source\":\"netease\",\"app\":\"网易云音乐\","
+        "\"title\":\"一枕槐安\",\"artist\":\"陈默之\",\"playing\":true,"
+        "\"prev\":\"风吹过长安\",\"line\":\"一枕槐安梦未残\",\"next\":\"醒来又是秋\"}";
+    music_lyric_t l;
+    MU_EQ_INT(0, music_parse_lyric_json(lyr_json, &l));
+    MU_CHECK(l.found == true);
+    MU_CHECK(l.playing == true);
+    MU_CHECK(strcmp(l.title, "一枕槐安") == 0);
+    MU_CHECK(strcmp(l.prev, "风吹过长安") == 0);
+    MU_CHECK(strcmp(l.line, "一枕槐安梦未残") == 0);
+    MU_CHECK(strcmp(l.next, "醒来又是秋") == 0);
+    MU_EQ_INT(-1, music_parse_lyric_json("{\"ok\":false}", &l));
+}
+
 int main(void)
 {
     MU_RUN(test_build_control_and_ai_json);
@@ -158,5 +175,6 @@ int main(void)
     MU_RUN(test_fsm_transitions_and_offline_recovery);
     MU_RUN(test_parse_ai_nested_status_json);
     MU_RUN(test_parse_queue_json_and_build_play);
+    MU_RUN(test_parse_lyric_json);
     return MU_SUMMARY();
 }

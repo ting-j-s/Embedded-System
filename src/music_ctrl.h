@@ -23,6 +23,7 @@
 #define MUSIC_ARTIST_MAX    64U
 #define MUSIC_Q_TITLE_MAX   64U
 #define MUSIC_Q_ARTIST_MAX  48U
+#define MUSIC_LYRIC_MAX     96U
 #define MUSIC_ERR_MAX       64U
 #define MUSIC_OFFLINE_LIMIT 3U
 
@@ -121,6 +122,20 @@ int music_build_queue_play_json(const char *app, int64_t queue_id, char *out_buf
 /** 构造按历史歌名后台回跳选歌的 POST /api/control JSON 请求体，返回写入长度，失败返回 -1。 */
 int music_build_history_play_json(const char *app, const char *title, int index,
                                   char *out_buf, size_t out_size);
+
+typedef struct {
+    bool found;
+    bool playing;
+    char app_name[MUSIC_NAME_MAX];
+    char title[MUSIC_TITLE_MAX];
+    char artist[MUSIC_ARTIST_MAX];
+    char prev[MUSIC_LYRIC_MAX];
+    char line[MUSIC_LYRIC_MAX];
+    char next[MUSIC_LYRIC_MAX];
+} music_lyric_t;
+
+/** 解析配套端 GET /api/lyric JSON 响应到 music_lyric_t（原地写入省栈空间）；成功返回 0。 */
+int music_parse_lyric_json(const char *json, music_lyric_t *out);
 
 /** 获取状态名字符串（用于日志与 UI 展示）。 */
 const char *music_state_str(music_state_t st);
