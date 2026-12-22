@@ -21,7 +21,7 @@
 #define UI_QUEUE_LEN 32
 typedef enum { UI_MSG_STATUS, UI_MSG_EMOTION, UI_MSG_CHAT, UI_MSG_ACTIVATION,
                UI_MSG_BRIGHTNESS, UI_MSG_BATTERY, UI_MSG_INFO, UI_MSG_MUSIC,
-               UI_MSG_QUEUE, UI_MSG_SCREEN } ui_msg_type_t;
+               UI_MSG_QUEUE, UI_MSG_SCREEN, UI_MSG_LYRIC } ui_msg_type_t;
 typedef struct {
     char app_name[48];
     char title[96];
@@ -36,8 +36,9 @@ static rt_mq_t s_ui_mq;
 #define UI_MAX_Q_ROWS 6
 static lv_obj_t *s_status, *s_battery, *s_face, *s_activation, *s_chat;
 static lv_obj_t *s_music_app_lbl, *s_music_title_lbl, *s_music_meta_lbl, *s_music_play_lbl;
-static lv_obj_t *s_tileview, *s_tile_main, *s_tile_list, *s_sleep_overlay;
+static lv_obj_t *s_tileview, *s_tile_lyric, *s_tile_main, *s_tile_list, *s_sleep_overlay;
 static lv_obj_t *s_q_header_lbl, *s_q_now_lbl, *s_q_list_box, *s_q_empty_lbl;
+static lv_obj_t *s_l_title_lbl, *s_l_prev_lbl, *s_l_cur_lbl, *s_l_next_lbl;
 static lv_obj_t *s_q_row_btns[UI_MAX_Q_ROWS];
 static lv_obj_t *s_q_row_lbls[UI_MAX_Q_ROWS];
 static bool s_sleeping;
@@ -47,9 +48,11 @@ static bool s_was_pressed;
 static uint8_t s_sleep_taps;
 static uint8_t s_q_offset;
 static lv_timer_t *s_tap_timer;
+static lv_timer_t *s_lyric_timer;
 static void render_queue_rows(void);
 L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_ui_q_psram)
 static music_queue_t s_ui_q L2_CACHE_NON_RET_BSS_SECT(pb_ui_q_psram);
+static music_lyric_t s_ui_lyric L2_CACHE_NON_RET_BSS_SECT(pb_ui_q_psram);
 L2_CACHE_NON_RET_BSS_SECT_END
 static lv_font_t *s_font_20, *s_font_24, *s_font_48;
 static volatile bool s_ready;
@@ -123,6 +126,10 @@ void pb_ui_notify_queue_updated(void)
 {
     ui_post(UI_MSG_QUEUE, 0, 0, RT_NULL);
 }
+void pb_ui_notify_lyric_updated(void)
+{
+    ui_post(UI_MSG_LYRIC, 0, 0, RT_NULL);
+}
 void pb_ui_screen_off(void)
 {
     ui_post(UI_MSG_SCREEN, 0, 0, RT_NULL);
@@ -182,6 +189,31 @@ static void on_music_btn_cb(lv_event_t *e)
     }
 }
 
+static void on_lyric_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (s_sleeping) return;
+    if (s_tileview && lv_tileview_get_tile_active(s_tileview) == s_tile_lyric) {
+        pb_paitune_fetch_lyric();
+    }
+}
+
+static void refresh_lyric_ui(void)
+{
+    if (!s_l_cur_lbl) return;
+    pb_paitune_get_lyric_snapshot(&s_ui_lyric);
+    if (s_l_title_lbl) {
+        if (s_ui_lyric.title[0]) {
+            lv_label_set_text(s_l_title_lbl, s_ui_lyric.title);
+        } else {
+            lv_label_set_text(s_l_title_lbl, "歌词");
+        }
+    }
+    if (s_l_prev_lbl) lv_label_set_text(s_l_prev_lbl, s_ui_lyric.prev);
+    lv_label_set_text(s_l_cur_lbl, s_ui_lyric.line[0] ? s_ui_lyric.line : "正在获取歌词...");
+    if (s_l_next_lbl) lv_label_set_text(s_l_next_lbl, s_ui_lyric.next);
+}
+
 static void on_tile_changed_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
@@ -189,6 +221,15 @@ static void on_tile_changed_cb(lv_event_t *e)
     lv_obj_t *act = lv_tileview_get_tile_active(s_tileview);
     if (act == s_tile_list) {
         pb_paitune_fetch_queue();
+        if (s_lyric_timer) lv_timer_pause(s_lyric_timer);
+    } else if (act == s_tile_lyric) {
+        pb_paitune_fetch_lyric();
+        if (s_lyric_timer) {
+            lv_timer_reset(s_lyric_timer);
+            lv_timer_resume(s_lyric_timer);
+        }
+    } else {
+        if (s_lyric_timer) lv_timer_pause(s_lyric_timer);
     }
 }
 
@@ -243,14 +284,16 @@ static void poll_touch_gesture_cb(lv_timer_t *t)
         int32_t ady = dy < 0 ? -dy : dy;
 
         if (!s_sleeping) {
-            bool on_list = (s_tileview && lv_tileview_get_tile_active(s_tileview) == s_tile_list);
-            if (!on_list) {
+            lv_obj_t *act = s_tileview ? lv_tileview_get_tile_active(s_tileview) : RT_NULL;
+            bool on_list = (act == s_tile_list);
+            bool on_lyric = (act == s_tile_lyric);
+            if (!on_list && !on_lyric) {
                 /* 主页向下滑（>=50px 且纵向大于横向）立即息屏 */
                 if (dy >= 50 && ady > adx) {
                     PB_LOGI("swipe down (dy=%d) -> sleep", (int)dy);
                     pb_power_sleep_now();
                 }
-            } else if (ady >= 40 && ady > adx && s_ui_q.count > UI_MAX_Q_ROWS) {
+            } else if (on_list && ady >= 40 && ady > adx && s_ui_q.count > UI_MAX_Q_ROWS) {
                 /* 歌单页上下滑：复用 6 个固定按钮滑动翻看全部最多 12 首曲目 */
                 uint8_t max_off = (uint8_t)(s_ui_q.count - UI_MAX_Q_ROWS);
                 int step = (ady >= 140) ? 4 : 2;
@@ -392,7 +435,7 @@ static void build_screen(void)
     lv_obj_set_style_bg_opa(scr,LV_OPA_COVER,0);
     lv_obj_remove_flag(scr,LV_OBJ_FLAG_SCROLLABLE);
 
-    /* 左右滑动双页 TileView：左页(0,0)主控页，右页(1,0)左滑进入歌曲列表页 */
+    /* 三页水平滑动 TileView：0=歌词页(右滑) | 1=主控页(默认) | 2=歌单页(左滑) */
     s_tileview = lv_tileview_create(scr);
     lv_obj_set_size(s_tileview, 390, 450);
     lv_obj_set_style_bg_color(s_tileview, lv_color_hex(0x0D1117), 0);
@@ -400,11 +443,43 @@ static void build_screen(void)
     lv_obj_set_scrollbar_mode(s_tileview, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_event_cb(s_tileview, on_tile_changed_cb, LV_EVENT_VALUE_CHANGED, RT_NULL);
 
-    s_tile_main = lv_tileview_add_tile(s_tileview, 0, 0, LV_DIR_RIGHT);
-    s_tile_list = lv_tileview_add_tile(s_tileview, 1, 0, LV_DIR_LEFT);
+    s_tile_lyric = lv_tileview_add_tile(s_tileview, 0, 0, LV_DIR_RIGHT);
+    s_tile_main  = lv_tileview_add_tile(s_tileview, 1, 0, LV_DIR_HOR);
+    s_tile_list  = lv_tileview_add_tile(s_tileview, 2, 0, LV_DIR_LEFT);
     lv_tileview_set_tile(s_tileview, s_tile_main, LV_ANIM_OFF);
+    lv_obj_remove_flag(s_tile_lyric, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(s_tile_main, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(s_tile_list, LV_OBJ_FLAG_SCROLLABLE);
+
+    /* ==================== 第 0 页：右滑实时歌词页 ==================== */
+    s_l_title_lbl = make_label(s_tile_lyric, s_font_20, 0x58A6FF);
+    lv_obj_set_size(s_l_title_lbl, 330, 30);
+    lv_obj_set_style_text_letter_space(s_l_title_lbl, 4, 0);
+    lv_label_set_long_mode(s_l_title_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s_l_title_lbl, LV_ALIGN_TOP_MID, 0, 32);
+    lv_label_set_text(s_l_title_lbl, "歌词");
+
+    s_l_prev_lbl = make_label(s_tile_lyric, s_font_20, 0x6E7681);
+    lv_obj_set_size(s_l_prev_lbl, 340, 56);
+    lv_obj_set_style_text_letter_space(s_l_prev_lbl, 4, 0);
+    lv_obj_align(s_l_prev_lbl, LV_ALIGN_CENTER, 0, -76);
+    lv_label_set_text(s_l_prev_lbl, "");
+
+    s_l_cur_lbl = make_label(s_tile_lyric, s_font_20, 0xFFFFFF);
+    lv_obj_set_size(s_l_cur_lbl, 346, 76);
+    lv_obj_set_style_text_letter_space(s_l_cur_lbl, 4, 0);
+    lv_obj_align(s_l_cur_lbl, LV_ALIGN_CENTER, 0, 0);
+    lv_label_set_text(s_l_cur_lbl, "右滑主页查看实时歌词");
+
+    s_l_next_lbl = make_label(s_tile_lyric, s_font_20, 0x8B949E);
+    lv_obj_set_size(s_l_next_lbl, 340, 56);
+    lv_obj_set_style_text_letter_space(s_l_next_lbl, 4, 0);
+    lv_obj_align(s_l_next_lbl, LV_ALIGN_CENTER, 0, 78);
+    lv_label_set_text(s_l_next_lbl, "");
+
+    lv_obj_t *l_hint = make_label(s_tile_lyric, s_font_20, 0x6E7681);
+    lv_obj_align(l_hint, LV_ALIGN_BOTTOM_MID, 0, -14);
+    lv_label_set_text(l_hint, "左滑返回主控页");
 
     /* 隐藏顶部冗余状态行，仅保留隐藏对象兼容旧 API */
     s_status=make_label(s_tile_main,s_font_20,0x8B949E);
@@ -460,7 +535,7 @@ static void build_screen(void)
     lv_obj_set_size(s_chat,284,60);
     lv_label_set_long_mode(s_chat,LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_chat,LV_ALIGN_BOTTOM_MID,0,-26);
-    lv_label_set_text(s_chat,"喊“singer”唤醒，或左滑看歌单");
+    lv_label_set_text(s_chat,"右滑歌词 · 左滑歌单");
 
     /* ==================== 第 2 页：左滑歌曲列表页 ==================== */
     s_q_header_lbl = make_label(s_tile_list, s_font_20, 0x58A6FF);
@@ -553,6 +628,10 @@ static void build_screen(void)
     s_tap_timer = lv_timer_create(on_sleep_tap_timer_cb, 380, RT_NULL);
     if (s_tap_timer) lv_timer_pause(s_tap_timer);
 
+    /* 歌词页自动轮询定时器（1.5s 刷新一次，仅在歌词页且亮屏时运行） */
+    s_lyric_timer = lv_timer_create(on_lyric_timer_cb, 1500, RT_NULL);
+    if (s_lyric_timer) lv_timer_pause(s_lyric_timer);
+
     /* 25ms 轮询触摸输入状态与坐标，100% 捕获滑动与息屏连击（不受 tileview 吞事件影响） */
     lv_timer_create(poll_touch_gesture_cb, 25, RT_NULL);
 }
@@ -636,6 +715,9 @@ static void apply_msg(ui_msg_t *msg)
     }
     case UI_MSG_QUEUE:
         refresh_queue_list_ui();
+        break;
+    case UI_MSG_LYRIC:
+        refresh_lyric_ui();
         break;
     case UI_MSG_SCREEN:
     {

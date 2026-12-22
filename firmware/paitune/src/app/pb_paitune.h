@@ -21,5 +21,7 @@ void pb_paitune_fetch_queue(void);
 void pb_paitune_play_queue_item(int64_t queue_id);
 void pb_paitune_play_history_item(const char *title, int index);
 void pb_paitune_get_queue_snapshot(music_queue_t *out);
+void pb_paitune_fetch_lyric(void);
+void pb_paitune_get_lyric_snapshot(music_lyric_t *out);
 
 #endif /* PB_PAITUNE_H */

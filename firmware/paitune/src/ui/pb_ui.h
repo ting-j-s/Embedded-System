@@ -19,5 +19,6 @@ void pb_ui_set_music(const char *app_name, const char *title, const char *artist
                      bool playing, unsigned int volume, const char *state_str,
                      const char *error_text);
 void pb_ui_notify_queue_updated(void);
+void pb_ui_notify_lyric_updated(void);
 
 #endif

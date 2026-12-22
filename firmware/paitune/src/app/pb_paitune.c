@@ -23,7 +23,8 @@ typedef enum {
     PT_CMD_AI           = 2,
     PT_CMD_QUEUE        = 3,
     PT_CMD_PLAY_QUEUE   = 4,
-    PT_CMD_PLAY_HISTORY = 5
+    PT_CMD_PLAY_HISTORY = 5,
+    PT_CMD_LYRIC        = 6
 } pt_cmd_type_t;
 
 typedef struct {
@@ -42,6 +43,8 @@ ALIGN(4) static uint8_t s_pt_mq_pool[(sizeof(pt_cmd_t) + sizeof(void *)) * PT_MQ
 static music_fsm_t s_fsm L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
 static music_queue_t s_queue L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
 static music_queue_t s_queue_parse_buf L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
+static music_lyric_t s_lyric L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
+static music_lyric_t s_lyric_parse_buf L2_CACHE_NON_RET_BSS_SECT(pb_pt_psram);
 L2_CACHE_NON_RET_BSS_SECT_END
 
 static struct rt_thread s_pt_thread;
@@ -159,6 +162,19 @@ static void handle_cmd(const pt_cmd_t *cmd)
                 s_queue = s_queue_parse_buf;
                 rt_mutex_release(s_pt_lock);
                 pb_ui_notify_queue_updated();
+            }
+        }
+        if (resp) rt_free(resp);
+        return;
+    } else if (cmd->type == PT_CMD_LYRIC) {
+        rt_snprintf(url, sizeof(url), "http://%s:%d/api/lyric", s_host, PT_PORT);
+        code = pb_http_get(url, &resp, &resp_len);
+        if (code == 200 && resp) {
+            if (music_parse_lyric_json(resp, &s_lyric_parse_buf) == 0) {
+                rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+                s_lyric = s_lyric_parse_buf;
+                rt_mutex_release(s_pt_lock);
+                pb_ui_notify_lyric_updated();
             }
         }
         if (resp) rt_free(resp);
@@ -438,6 +454,24 @@ void pb_paitune_get_queue_snapshot(music_queue_t *out)
     if (!out || !s_pt_lock) return;
     rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
     *out = s_queue;
+    rt_mutex_release(s_pt_lock);
+}
+
+void pb_paitune_fetch_lyric(void)
+{
+    if (!s_pt_mq || !pb_net_is_up()) return;
+    pt_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = PT_CMD_LYRIC;
+    rt_snprintf(cmd.action, sizeof(cmd.action), "lyric");
+    (void)rt_mq_send(s_pt_mq, &cmd, sizeof(cmd));
+}
+
+void pb_paitune_get_lyric_snapshot(music_lyric_t *out)
+{
+    if (!out || !s_pt_lock) return;
+    rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+    *out = s_lyric;
     rt_mutex_release(s_pt_lock);
 }
 
