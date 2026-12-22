@@ -15,6 +15,7 @@
 #include "pb_ui_face.h"
 #include "pb_paitune.h"
 #include "pb_power.h"
+#include "pb_chat.h"
 #include "mem_section.h"
 
 #define UI_MAX_IDLE_MS 30
@@ -192,7 +193,7 @@ static void on_music_btn_cb(lv_event_t *e)
 static void on_lyric_timer_cb(lv_timer_t *t)
 {
     (void)t;
-    if (s_sleeping) return;
+    if (s_sleeping || pb_chat_state() > PB_CHAT_IDLE) return;
     if (s_tileview && lv_tileview_get_tile_active(s_tileview) == s_tile_lyric) {
         pb_paitune_fetch_lyric();
     }
@@ -293,10 +294,10 @@ static void poll_touch_gesture_cb(lv_timer_t *t)
                     PB_LOGI("swipe down (dy=%d) -> sleep", (int)dy);
                     pb_power_sleep_now();
                 }
-            } else if (on_list && ady >= 40 && ady > adx && s_ui_q.count > UI_MAX_Q_ROWS) {
+            } else if (on_list && ady >= 30 && ady > adx && s_ui_q.count > UI_MAX_Q_ROWS) {
                 /* 歌单页上下滑：复用 6 个固定按钮滑动翻看全部最多 12 首曲目 */
                 uint8_t max_off = (uint8_t)(s_ui_q.count - UI_MAX_Q_ROWS);
-                int step = (ady >= 140) ? 4 : 2;
+                int step = (ady >= 130) ? 4 : 2;
                 int next_off = (int)s_q_offset + ((dy < 0) ? step : -step);
                 if (next_off < 0) next_off = 0;
                 if (next_off > (int)max_off) next_off = (int)max_off;
@@ -331,6 +332,11 @@ static void poll_touch_gesture_cb(lv_timer_t *t)
 static void on_queue_item_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    /* 若手指从按下到抬起移动 >= 20px，视为滑动翻页/翻歌，屏蔽按钮点击防误触 */
+    int32_t dx = (int32_t)s_last_pt.x - (int32_t)s_press_pt.x;
+    int32_t dy = (int32_t)s_last_pt.y - (int32_t)s_press_pt.y;
+    if ((dx < 0 ? -dx : dx) >= 20 || (dy < 0 ? -dy : dy) >= 20) return;
+
     intptr_t row = (intptr_t)lv_event_get_user_data(e);
     int idx = (int)s_q_offset + (int)row;
     if (idx >= 0 && (uint8_t)idx < s_ui_q.count) {
