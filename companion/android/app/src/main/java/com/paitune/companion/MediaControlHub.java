@@ -591,6 +591,13 @@ public final class MediaControlHub {
         return root;
     }
 
+    public static JSONObject buildLyricJson(Context ctx) {
+        List<MediaController> list = getActiveControllers(ctx);
+        MediaController active = resolveController(ctx, list, null, true);
+        String appName = active != null ? getAppLabel(ctx, active.getPackageName()) : getAppLabel(ctx, sSelectedPackage);
+        return LyricFetcher.buildLyricJson(active, appName);
+    }
+
     public static JSONObject executeControl(Context ctx, String appQuery, String action, int value) {
         return executeControl(ctx, appQuery, action, value, -1L, "");
     }

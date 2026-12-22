@@ -154,6 +154,8 @@ public class PaiTuneHttpService extends Service {
                 resp = MediaControlHub.buildStatusJson(this);
             } else if ("GET".equals(method) && "/api/queue".equals(path)) {
                 resp = MediaControlHub.buildQueueJson(this);
+            } else if ("GET".equals(method) && "/api/lyric".equals(path)) {
+                resp = MediaControlHub.buildLyricJson(this);
             } else if ("POST".equals(method) && "/api/control".equals(path)) {
                 JSONObject req = bodyStr.isEmpty() ? new JSONObject() : new JSONObject(bodyStr);
                 resp = MediaControlHub.executeControl(
