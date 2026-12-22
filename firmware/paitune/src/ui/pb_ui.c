@@ -45,7 +45,9 @@ static lv_indev_t *s_touch_indev;
 static lv_point_t s_press_pt, s_last_pt;
 static bool s_was_pressed;
 static uint8_t s_sleep_taps;
+static uint8_t s_q_offset;
 static lv_timer_t *s_tap_timer;
+static void render_queue_rows(void);
 L2_CACHE_NON_RET_BSS_SECT_BEGIN(pb_ui_q_psram)
 static music_queue_t s_ui_q L2_CACHE_NON_RET_BSS_SECT(pb_ui_q_psram);
 L2_CACHE_NON_RET_BSS_SECT_END
@@ -241,11 +243,24 @@ static void poll_touch_gesture_cb(lv_timer_t *t)
         int32_t ady = dy < 0 ? -dy : dy;
 
         if (!s_sleeping) {
-            /* 非歌单页（即主页）向下滑（>=50px 且纵向大于横向）立即息屏 */
-            if ((!s_tileview || lv_tileview_get_tile_active(s_tileview) != s_tile_list)
-                && dy >= 50 && ady > adx) {
-                PB_LOGI("swipe down (dy=%d) -> sleep", (int)dy);
-                pb_power_sleep_now();
+            bool on_list = (s_tileview && lv_tileview_get_tile_active(s_tileview) == s_tile_list);
+            if (!on_list) {
+                /* 主页向下滑（>=50px 且纵向大于横向）立即息屏 */
+                if (dy >= 50 && ady > adx) {
+                    PB_LOGI("swipe down (dy=%d) -> sleep", (int)dy);
+                    pb_power_sleep_now();
+                }
+            } else if (ady >= 40 && ady > adx && s_ui_q.count > UI_MAX_Q_ROWS) {
+                /* 歌单页上下滑：复用 6 个固定按钮滑动翻看全部最多 12 首曲目 */
+                uint8_t max_off = (uint8_t)(s_ui_q.count - UI_MAX_Q_ROWS);
+                int step = (ady >= 140) ? 4 : 2;
+                int next_off = (int)s_q_offset + ((dy < 0) ? step : -step);
+                if (next_off < 0) next_off = 0;
+                if (next_off > (int)max_off) next_off = (int)max_off;
+                if ((uint8_t)next_off != s_q_offset) {
+                    s_q_offset = (uint8_t)next_off;
+                    render_queue_rows();
+                }
             }
         } else {
             /* 息屏态：上滑亮屏；下滑静默暂停/继续；轻点计次（双击下一首，三击上一首） */
@@ -273,7 +288,8 @@ static void poll_touch_gesture_cb(lv_timer_t *t)
 static void on_queue_item_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-    intptr_t idx = (intptr_t)lv_event_get_user_data(e);
+    intptr_t row = (intptr_t)lv_event_get_user_data(e);
+    int idx = (int)s_q_offset + (int)row;
     if (idx >= 0 && (uint8_t)idx < s_ui_q.count) {
         int64_t qid = s_ui_q.items[idx].id;
         if (s_q_now_lbl) {
@@ -282,7 +298,49 @@ static void on_queue_item_cb(lv_event_t *e)
         if (qid >= 0) {
             pb_paitune_play_queue_item(qid);
         } else {
-            pb_paitune_play_history_item(s_ui_q.items[idx].title, (int)idx);
+            pb_paitune_play_history_item(s_ui_q.items[idx].title, idx);
+        }
+    }
+}
+
+static void render_queue_rows(void)
+{
+    if (!s_q_list_box) return;
+    uint8_t total = s_ui_q.count;
+    if (total > UI_MAX_Q_ROWS) {
+        uint8_t max_off = (uint8_t)(total - UI_MAX_Q_ROWS);
+        if (s_q_offset > max_off) s_q_offset = max_off;
+    } else {
+        s_q_offset = 0;
+    }
+
+    if (s_q_header_lbl) {
+        if (total > UI_MAX_Q_ROWS) {
+            lv_label_set_text_fmt(s_q_header_lbl, "%s %u-%u/%u",
+                                  s_ui_q.app_name[0] ? s_ui_q.app_name : "歌单",
+                                  (unsigned)(s_q_offset + 1),
+                                  (unsigned)(s_q_offset + UI_MAX_Q_ROWS),
+                                  (unsigned)total);
+        } else {
+            lv_label_set_text_fmt(s_q_header_lbl, "%s · %s",
+                                  s_ui_q.app_name[0] ? s_ui_q.app_name : "听歌列表",
+                                  s_ui_q.is_real_queue ? "队列" : "最近");
+        }
+    }
+
+    if (s_q_empty_lbl) {
+        if (total == 0) lv_obj_remove_flag(s_q_empty_lbl, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_q_empty_lbl, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    for (uint8_t i = 0; i < UI_MAX_Q_ROWS; i++) {
+        if (!s_q_row_btns[i] || !s_q_row_lbls[i]) continue;
+        uint8_t idx = (uint8_t)(s_q_offset + i);
+        if (idx < total) {
+            lv_label_set_text_fmt(s_q_row_lbls[i], "%u. %s", (unsigned)(idx + 1), s_ui_q.items[idx].title);
+            lv_obj_remove_flag(s_q_row_btns[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_q_row_btns[i], LV_OBJ_FLAG_HIDDEN);
         }
     }
 }
@@ -292,11 +350,6 @@ static void refresh_queue_list_ui(void)
     if (!s_q_list_box) return;
     pb_paitune_get_queue_snapshot(&s_ui_q);
 
-    if (s_q_header_lbl) {
-        lv_label_set_text_fmt(s_q_header_lbl, "%s · %s",
-                              s_ui_q.app_name[0] ? s_ui_q.app_name : "听歌列表",
-                              s_ui_q.is_real_queue ? "队列" : "最近");
-    }
     if (s_q_now_lbl) {
         if (s_ui_q.title[0]) {
             lv_label_set_text_fmt(s_q_now_lbl, "%s %s",
@@ -306,24 +359,7 @@ static void refresh_queue_list_ui(void)
             lv_label_set_text(s_q_now_lbl, "暂无播放曲目");
         }
     }
-
-    uint8_t n = s_ui_q.count;
-    if (n > UI_MAX_Q_ROWS) n = UI_MAX_Q_ROWS;
-
-    if (s_q_empty_lbl) {
-        if (n == 0) lv_obj_remove_flag(s_q_empty_lbl, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_q_empty_lbl, LV_OBJ_FLAG_HIDDEN);
-    }
-
-    for (uint8_t i = 0; i < UI_MAX_Q_ROWS; i++) {
-        if (!s_q_row_btns[i] || !s_q_row_lbls[i]) continue;
-        if (i < n) {
-            lv_label_set_text_fmt(s_q_row_lbls[i], "%u. %s", (unsigned)(i + 1), s_ui_q.items[i].title);
-            lv_obj_remove_flag(s_q_row_btns[i], LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(s_q_row_btns[i], LV_OBJ_FLAG_HIDDEN);
-        }
-    }
+    render_queue_rows();
 }
 
 static lv_obj_t *make_music_btn(lv_obj_t *parent, const char *text, const lv_font_t *font,
@@ -457,7 +493,7 @@ static void build_screen(void)
     lv_obj_align(s_q_now_lbl, LV_ALIGN_LEFT_MID, 0, 0);
     lv_label_set_text(s_q_now_lbl, "等待同步当前曲目...");
 
-    /* 可纵向滚动的曲目列表容器（预分配 6 行固定控件，零动态堆碎片） */
+    /* 固定 6 行窗口容器（关闭原生滚动避免抢手势，靠上下滑切换窗口偏移） */
     s_q_list_box = lv_obj_create(s_tile_list);
     lv_obj_set_size(s_q_list_box, 350, 282);
     lv_obj_align(s_q_list_box, LV_ALIGN_TOP_MID, 0, 128);
@@ -466,8 +502,7 @@ static void build_screen(void)
     lv_obj_set_style_pad_all(s_q_list_box, 4, 0);
     lv_obj_set_style_pad_row(s_q_list_box, 8, 0);
     lv_obj_set_flex_flow(s_q_list_box, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scroll_dir(s_q_list_box, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(s_q_list_box, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_remove_flag(s_q_list_box, LV_OBJ_FLAG_SCROLLABLE);
 
     s_q_empty_lbl = make_label(s_q_list_box, s_font_20, 0x8B949E);
     lv_obj_set_width(s_q_empty_lbl, 326);
@@ -500,7 +535,7 @@ static void build_screen(void)
 
     lv_obj_t *q_hint = make_label(s_tile_list, s_font_20, 0x6E7681);
     lv_obj_align(q_hint, LV_ALIGN_BOTTOM_MID, 0, -10);
-    lv_label_set_text(q_hint, "右滑返回主控页");
+    lv_label_set_text(q_hint, "上下滑翻歌 · 右滑返回");
 
     /* 全屏纯黑软息屏遮罩（AMOLED 像素不发光 + 保留触摸芯片以支持双击唤醒） */
     s_sleep_overlay = lv_obj_create(scr);
