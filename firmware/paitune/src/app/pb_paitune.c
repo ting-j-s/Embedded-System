@@ -7,6 +7,7 @@
 #include "mem_section.h"
 #include "pb_paitune.h"
 #include "pb_http.h"
+#include "pb_net.h"
 #include "pb_ui.h"
 #include "pb_power.h"
 #include "pb_log.h"
@@ -93,6 +94,9 @@ static void handle_cmd(const pt_cmd_t *cmd)
         int ok = music_fsm_begin_send(&s_fsm);
         rt_mutex_release(s_pt_lock);
         if (ok != 0) {
+            PB_LOGW("ctrl '%s' while offline -> trigger reconnect", cmd->action);
+            if (!pb_net_is_up()) pb_net_request_pan();
+            push_ui_update();
             return;
         }
         if (music_build_control_json(target_app, cmd->action, cmd->value, req_body, sizeof(req_body)) <= 0) {
@@ -110,7 +114,11 @@ static void handle_cmd(const pt_cmd_t *cmd)
         rt_snprintf(target_app, sizeof(target_app), "%s", s_fsm.status.selected_app);
         int ok = music_fsm_begin_send(&s_fsm);
         rt_mutex_release(s_pt_lock);
-        if (ok != 0) return;
+        if (ok != 0) {
+            if (!pb_net_is_up()) pb_net_request_pan();
+            push_ui_update();
+            return;
+        }
         if (music_build_history_play_json(target_app, cmd->text, cmd->value, req_body, sizeof(req_body)) <= 0) {
             rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
             music_fsm_on_response(&s_fsm, -2, NULL);
@@ -125,6 +133,9 @@ static void handle_cmd(const pt_cmd_t *cmd)
         int ok = music_fsm_begin_send(&s_fsm);
         rt_mutex_release(s_pt_lock);
         if (ok != 0) {
+            PB_LOGW("ctrl '%s' while offline -> trigger reconnect", cmd->action);
+            if (!pb_net_is_up()) pb_net_request_pan();
+            push_ui_update();
             return;
         }
         if (music_build_ai_json(cmd->text, req_body, sizeof(req_body)) <= 0) {
@@ -158,7 +169,11 @@ static void handle_cmd(const pt_cmd_t *cmd)
         rt_snprintf(target_app, sizeof(target_app), "%s", s_fsm.status.selected_app);
         int ok = music_fsm_begin_send(&s_fsm);
         rt_mutex_release(s_pt_lock);
-        if (ok != 0) return;
+        if (ok != 0) {
+            if (!pb_net_is_up()) pb_net_request_pan();
+            push_ui_update();
+            return;
+        }
         if (music_build_queue_play_json(target_app, cmd->queue_id, req_body, sizeof(req_body)) <= 0) {
             rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
             music_fsm_on_response(&s_fsm, -2, NULL);
@@ -174,7 +189,11 @@ static void handle_cmd(const pt_cmd_t *cmd)
         rt_snprintf(target_app, sizeof(target_app), "%s", s_fsm.status.selected_app);
         int ok = music_fsm_begin_send(&s_fsm);
         rt_mutex_release(s_pt_lock);
-        if (ok != 0) return;
+        if (ok != 0) {
+            if (!pb_net_is_up()) pb_net_request_pan();
+            push_ui_update();
+            return;
+        }
         if (music_build_history_play_json(target_app, cmd->text, cmd->value, req_body, sizeof(req_body)) <= 0) {
             rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
             music_fsm_on_response(&s_fsm, -2, NULL);
@@ -265,6 +284,12 @@ void pb_paitune_on_net(bool up, uint32_t ipv4_addr)
 void pb_paitune_sync(void)
 {
     if (!s_pt_mq) return;
+    if (s_pt_lock) {
+        rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+        bool busy = (s_fsm.state == MUSIC_STATE_SYNCING || s_fsm.state == MUSIC_STATE_SENDING);
+        rt_mutex_release(s_pt_lock);
+        if (busy) return;
+    }
     pt_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = PT_CMD_SYNC;
@@ -276,6 +301,12 @@ static void enqueue_control(const char *action, const char *app, int value, bool
 {
     if (!s_pt_mq || !action || !action[0]) return;
     if (wake) pb_power_kick();
+    if (!pb_net_is_up()) {
+        PB_LOGI("control '%s' while net down -> request PAN", action);
+        pb_net_request_pan();
+        push_ui_update();
+        return;
+    }
     pt_cmd_t cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = PT_CMD_CTRL;
@@ -356,6 +387,15 @@ void pb_paitune_get_snapshot(music_fsm_t *out)
     rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
     *out = s_fsm;
     rt_mutex_release(s_pt_lock);
+}
+
+bool pb_paitune_is_ready(void)
+{
+    if (!s_pt_lock) return false;
+    rt_mutex_take(s_pt_lock, RT_WAITING_FOREVER);
+    bool ready = (s_fsm.state == MUSIC_STATE_READY);
+    rt_mutex_release(s_pt_lock);
+    return ready;
 }
 
 void pb_paitune_fetch_queue(void)

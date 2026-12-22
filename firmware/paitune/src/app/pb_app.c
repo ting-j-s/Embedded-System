@@ -127,8 +127,21 @@ static void handle_event(const pb_event_t *evt)
     {
         static uint32_t s_pt_sync_div = 0;
         pb_chat_on_event(evt);
-        if (pb_net_is_up() && pb_chat_state() <= PB_CHAT_IDLE && (++s_pt_sync_div % 30U) == 0U) {
-            pb_paitune_sync();
+        s_pt_sync_div++;
+        if (pb_chat_state() <= PB_CHAT_IDLE) {
+            if (!pb_net_is_up()) {
+                /* 断网/冷启动未连上 BT PAN 时，每 5 秒自动尝试重拉 PAN */
+                if ((s_pt_sync_div % 5U) == 0U) {
+                    pb_net_request_pan();
+                }
+            } else if (!pb_paitune_is_ready()) {
+                /* 已联网但伴侣 App 未就绪(OFFLINE/ERROR)时，每 5 秒快速重试同步 */
+                if ((s_pt_sync_div % 5U) == 0U) {
+                    pb_paitune_sync();
+                }
+            } else if ((s_pt_sync_div % 30U) == 0U) {
+                pb_paitune_sync();
+            }
         }
         if (s_wait_hello && (rt_tick_get()-s_hello_tick)>rt_tick_from_millisecond(HELLO_TIMEOUT_MS))
         {
