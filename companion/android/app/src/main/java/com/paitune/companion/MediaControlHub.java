@@ -468,39 +468,79 @@ public final class MediaControlHub {
         return cur != null ? cur : "";
     }
 
+    private static void sleepQuiet(int ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private static boolean seekHistoryTitle(Context ctx, MediaController target, String targetTitle, int hintIndex) {
         MediaController.TransportControls tc = target.getTransportControls();
+        String appLabel = getAppLabel(ctx, target.getPackageName());
         String cur = safeMeta(target.getMetadata(), MediaMetadata.METADATA_KEY_TITLE);
         if (titleMatches(cur, targetTitle)) {
             if (!isPlaying(target)) tc.play();
             return true;
         }
-        int maxBack = 11;
-        int backSteps = 0;
-        for (int i = 0; i < maxBack; i++) {
+
+        // 1) 向回查找：按“实际切歌成功次数”计满 11 首（最多尝试 16 次）；
+        //    每次切歌后留 180ms 间隔防酷狗等播放器吞连点，连续 3 次歌名不变说明已到历史顶即提前掉头
+        final int targetBackMoves = 11;
+        final int maxBackAttempts = 16;
+        int movedBack = 0;
+        int staleBack = 0;
+        for (int attempt = 0; attempt < maxBackAttempts && movedBack < targetBackMoves; attempt++) {
             String prev = cur;
             tc.skipToPrevious();
-            backSteps++;
-            cur = waitForTitleChange(target, prev, 850);
+            cur = waitForTitleChange(target, prev, 1300);
             if (titleMatches(cur, targetTitle)) {
                 if (!isPlaying(target)) tc.play();
-                log("[" + getAppLabel(ctx, target.getPackageName()) + "] 后台回跳 " + backSteps + " 首命中: " + cur);
+                log("[" + appLabel + "] 后台回跳 " + (movedBack + 1) + " 首命中: " + cur);
                 return true;
             }
+            if (cur != null && !cur.isEmpty() && !cur.equals(prev)) {
+                movedBack++;
+                staleBack = 0;
+                sleepQuiet(180);
+            } else {
+                staleBack++;
+                if (staleBack >= 3) {
+                    log("[" + appLabel + "] 回退 " + movedBack + " 首后连续无变化，转为向前查找");
+                    break;
+                }
+                sleepQuiet(250);
+            }
         }
-        // 若往回未命中（例如此前已回跳到旧歌，现需往前跳），尝试向前步进匹配（保底 11 步）
-        int maxFwd = 11;
-        for (int i = 0; i < maxFwd; i++) {
+
+        // 2) 向前查找：至少越过起点再向前探 11 首（movedBack + 11 次实际切歌）
+        final int targetFwdMoves = movedBack + 11;
+        final int maxFwdAttempts = targetFwdMoves + 6;
+        int movedFwd = 0;
+        int staleFwd = 0;
+        for (int attempt = 0; attempt < maxFwdAttempts && movedFwd < targetFwdMoves; attempt++) {
             String prev = cur;
             tc.skipToNext();
-            cur = waitForTitleChange(target, prev, 850);
+            cur = waitForTitleChange(target, prev, 1300);
             if (titleMatches(cur, targetTitle)) {
                 if (!isPlaying(target)) tc.play();
-                log("[" + getAppLabel(ctx, target.getPackageName()) + "] 后台前跳 " + (i + 1) + " 首命中: " + cur);
+                log("[" + appLabel + "] 后台前跳 " + (movedFwd + 1) + " 首命中: " + cur);
                 return true;
             }
+            if (cur != null && !cur.isEmpty() && !cur.equals(prev)) {
+                movedFwd++;
+                staleFwd = 0;
+                sleepQuiet(180);
+            } else {
+                staleFwd++;
+                if (staleFwd >= 3) {
+                    break;
+                }
+                sleepQuiet(250);
+            }
         }
-        log("[" + getAppLabel(ctx, target.getPackageName()) + "] 未在前后切歌范围内定位到: " + targetTitle);
+        log("[" + appLabel + "] 未在前后切歌范围内定位到: " + targetTitle + " (回" + movedBack + "/前" + movedFwd + ")");
         return false;
     }
 
