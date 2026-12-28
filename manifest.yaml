@@ -1,6 +1,6 @@
 submission:
   student_id: "2024210923"
-  student_name: "听江声"
+  student_name: "程皓天"
   group_id: "个人(1人)"
   milestone: "M5-总结与答辩（终版交付 v1.0.0）"
   submitted_at: "2026-12-28T23:05:00+08:00"
@@ -82,9 +82,9 @@ known_issues:
   - "HyperOS 长时间锁屏省电可能自动关闭蓝牙网络共享（BT PAN reason=9），板端已加入 5 秒自动重连机制，演示前需保持手机蓝牙网络共享开启。"
 
 self_review: |
-  PaiTune 个人课程大作业已完成全部 M0–M5 里程碑闭环：
+  PaiTune（拟手表随身 AI 语音与触控音乐伴侣，面向夜间睡前微动作盲操切歌/结束听歌及骑行不便用手机与耳机场景）已完成全部 M0–M5 里程碑闭环：
   1. 完成可移植 C99 核心模块（src/moving_avg、debounce、battery、music_ctrl），PC 端 4 个测试文件共 143 项检查 100% 通过，需求追踪 REQ-001..006 / REQ-101..103 完整闭合。
-  2. 完成立创·黄山派（SF32LB52-ULP）板端固件与 Android 伴侣 App 全链路真机集成：实现多软件单源互斥播控、三页滑动触控 UI（实时歌词 / 极简主控 / 12 首滑动歌单）、纯黑 AMOLED 息屏盲操与 KEY1 快捷键、`singer` 语音唤醒 + DeepSeek 独占音乐意图控制。
+  2. 完成立创·黄山派（SF32LB52-ULP）拟手表端固件与 Android 伴侣 App 全链路真机集成：实现多软件单源互斥播控、三页滑动触控 UI（右滑双源实时歌词 / 默认极简大按钮主控 / 左滑 12 首滑动歌单）、夜间 AMOLED 纯黑不刺眼息屏微动作盲操（双击下一首/三击上一首/下滑暂停结束听歌/单击防误触）与 KEY1 快捷键、`singer` 轻声语音唤醒 + DeepSeek 独占音乐意图控制。
   3. 攻克并闭环了 PSRAM 内存治理、48 字 TinyTTF 缓存防 OOM、8970 字中日字库定制、LVGL v9 上游 TinyTTF int8_t kerning 缓存溢出叠字 Bug、CO5300 息屏竞态以及酷狗后台异步防超时找歌等典型嵌入式工程问题。
 
 human_checkpoints:
