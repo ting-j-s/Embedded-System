@@ -44,6 +44,11 @@ public final class MediaControlHub {
     private static final Deque<String> sLogs = new ArrayDeque<>();
     private static final int MAX_LOGS = 40;
     private static final int MAX_QUEUE_ITEMS = 12;
+    private static final java.util.concurrent.ExecutorService sSeekExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.atomic.AtomicInteger sSeekGen =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+    private static volatile boolean sSeeking = false;
 
     private static final class TrackEntry {
         final String title;
@@ -54,6 +59,7 @@ public final class MediaControlHub {
     private static final Map<String, Deque<TrackEntry>> sHistory = new LinkedHashMap<>();
 
     private static synchronized void recordTrack(String pkg, String title, String artist) {
+        if (sSeeking) return;
         if (pkg == null || pkg.isEmpty() || title == null || title.trim().isEmpty()) return;
         String t = title.trim();
         String a = artist != null ? artist.trim() : "";
@@ -476,68 +482,99 @@ public final class MediaControlHub {
         }
     }
 
-    private static boolean seekHistoryTitle(Context ctx, MediaController target, String targetTitle, int hintIndex) {
+    private static void launchAsyncSeek(Context ctx, MediaController target, String targetTitle) {
+        final Context appCtx = ctx.getApplicationContext();
+        final int gen = sSeekGen.incrementAndGet();
+        final String appLabel = getAppLabel(appCtx, target.getPackageName());
+        final String pkg = target.getPackageName();
+        log("[" + appLabel + "] 开始后台找歌: " + targetTitle);
+        sSeekExec.execute(() -> {
+            sSeeking = true;
+            try {
+                seekHistoryTitle(appCtx, target, pkg, targetTitle, gen);
+            } finally {
+                if (sSeekGen.get() == gen) {
+                    sSeeking = false;
+                }
+            }
+        });
+    }
+
+    private static boolean seekHistoryTitle(Context ctx, MediaController target, String pkg, String targetTitle, int gen) {
         MediaController.TransportControls tc = target.getTransportControls();
-        String appLabel = getAppLabel(ctx, target.getPackageName());
+        String appLabel = getAppLabel(ctx, pkg);
         String cur = safeMeta(target.getMetadata(), MediaMetadata.METADATA_KEY_TITLE);
         if (titleMatches(cur, targetTitle)) {
             if (!isPlaying(target)) tc.play();
             return true;
         }
 
-        // 1) 向回查找：按“实际切歌成功次数”计满 11 首（最多尝试 16 次）；
-        //    每次切歌后留 180ms 间隔防酷狗等播放器吞连点，连续 3 次歌名不变说明已到历史顶即提前掉头
+        // 1) 向回查找：按“实际切歌成功次数”计满 11 首（最多尝试 18 次）；
+        //    异步执行不阻塞板端 HTTP（彻底杜绝 6s 超时误报“手机未连接”），单步放宽至 1500ms 适配酷狗缓冲
         final int targetBackMoves = 11;
-        final int maxBackAttempts = 16;
+        final int maxBackAttempts = 18;
         int movedBack = 0;
         int staleBack = 0;
         for (int attempt = 0; attempt < maxBackAttempts && movedBack < targetBackMoves; attempt++) {
+            if (sSeekGen.get() != gen) {
+                log("[" + appLabel + "] 找歌已被新指令取消");
+                return false;
+            }
             String prev = cur;
             tc.skipToPrevious();
-            cur = waitForTitleChange(target, prev, 1300);
+            cur = waitForTitleChange(target, prev, 1500);
             if (titleMatches(cur, targetTitle)) {
                 if (!isPlaying(target)) tc.play();
+                sSeeking = false;
+                recordTrack(pkg, cur, safeMeta(target.getMetadata(), MediaMetadata.METADATA_KEY_ARTIST));
                 log("[" + appLabel + "] 后台回跳 " + (movedBack + 1) + " 首命中: " + cur);
                 return true;
             }
             if (cur != null && !cur.isEmpty() && !cur.equals(prev)) {
                 movedBack++;
                 staleBack = 0;
-                sleepQuiet(180);
+                sleepQuiet(200);
             } else {
                 staleBack++;
                 if (staleBack >= 3) {
                     log("[" + appLabel + "] 回退 " + movedBack + " 首后连续无变化，转为向前查找");
                     break;
                 }
-                sleepQuiet(250);
+                sleepQuiet(300);
             }
         }
 
-        // 2) 向前查找：至少越过起点再向前探 11 首（movedBack + 11 次实际切歌）
+        // 2) 向前查找：越过起点再向前探 11 首（movedBack + 11 次实际切歌）
         final int targetFwdMoves = movedBack + 11;
-        final int maxFwdAttempts = targetFwdMoves + 6;
+        final int maxFwdAttempts = targetFwdMoves + 8;
         int movedFwd = 0;
         int staleFwd = 0;
         for (int attempt = 0; attempt < maxFwdAttempts && movedFwd < targetFwdMoves; attempt++) {
+            if (sSeekGen.get() != gen) {
+                log("[" + appLabel + "] 找歌已被新指令取消");
+                return false;
+            }
             String prev = cur;
             tc.skipToNext();
-            cur = waitForTitleChange(target, prev, 1300);
+            cur = waitForTitleChange(target, prev, 1500);
             if (titleMatches(cur, targetTitle)) {
                 if (!isPlaying(target)) tc.play();
+                sSeeking = false;
+                recordTrack(pkg, cur, safeMeta(target.getMetadata(), MediaMetadata.METADATA_KEY_ARTIST));
                 log("[" + appLabel + "] 后台前跳 " + (movedFwd + 1) + " 首命中: " + cur);
                 return true;
             }
             if (cur != null && !cur.isEmpty() && !cur.equals(prev)) {
                 movedFwd++;
                 staleFwd = 0;
-                sleepQuiet(180);
+                sleepQuiet(200);
             } else {
                 staleFwd++;
                 if (staleFwd >= 3) {
+                    log("[" + appLabel + "] 前跳 " + movedFwd + " 首后连续无变化，停止查找");
                     break;
                 }
-                sleepQuiet(250);
+                sleepQuiet(300);
             }
         }
         log("[" + appLabel + "] 未在前后切歌范围内定位到: " + targetTitle + " (回" + movedBack + "/前" + movedFwd + ")");
@@ -685,6 +722,7 @@ public final class MediaControlHub {
             MediaController target = resolveController(ctx, list, appQuery, requestedApp == null || requestedApp.isEmpty());
 
             if ("select_app".equals(act)) {
+                sSeekGen.incrementAndGet();
                 if (target != null) {
                     log("静默切换活跃目标软件: " + getAppLabel(ctx, target.getPackageName()));
                     JSONObject st = buildStatusJson(ctx);
@@ -717,6 +755,9 @@ public final class MediaControlHub {
                 if ("play".equals(act) || "pause".equals(act) || "play_pause".equals(act)
                         || "next".equals(act) || "prev".equals(act) || "previous".equals(act)
                         || "play_queue_item".equals(act) || "play_history_title".equals(act)) {
+                    if (!"play_history_title".equals(act)) {
+                        sSeekGen.incrementAndGet();
+                    }
                     forceStopOtherPlayers(ctx, list, target.getPackageName());
                 }
                 switch (act) {
@@ -761,8 +802,16 @@ public final class MediaControlHub {
                         break;
                     case "play_history_title":
                         if (targetTitle != null && !targetTitle.trim().isEmpty()) {
-                            seekHistoryTitle(ctx, target, targetTitle.trim(), Math.max(value, 1));
-                            expectedPlaying = Boolean.TRUE;
+                            String want = targetTitle.trim();
+                            String curTitle = safeMeta(target.getMetadata(), MediaMetadata.METADATA_KEY_TITLE);
+                            if (titleMatches(curTitle, want)) {
+                                if (!wasPlaying) tc.play();
+                                expectedPlaying = Boolean.TRUE;
+                            } else {
+                                // 异步在后台线程找歌并立刻返回 HTTP 200，避免超过板端 6 秒 HTTP 超时而误报“手机未连接”
+                                launchAsyncSeek(ctx, target, want);
+                                expectedPlaying = null;
+                            }
                         } else {
                             resp.put("ok", false);
                             resp.put("error", "missing title");
