@@ -169,7 +169,7 @@ static lv_obj_t *make_label(lv_obj_t *parent,const lv_font_t *font,uint32_t colo
     lv_obj_set_style_text_font(obj,font,0);
     lv_obj_set_style_text_color(obj,lv_color_hex(color),0);
     lv_obj_set_style_text_align(obj,LV_TEXT_ALIGN_CENTER,0);
-    lv_obj_set_style_text_letter_space(obj,3,0);
+    lv_obj_set_style_text_letter_space(obj,1,0);
     return obj;
 }
 
@@ -427,7 +427,7 @@ static lv_obj_t *make_music_btn(lv_obj_t *parent, const char *text, const lv_fon
     lv_obj_set_style_text_font(lbl, font, 0);
     lv_obj_set_style_text_color(lbl, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_letter_space(lbl, 4, 0);
+    lv_obj_set_style_text_letter_space(lbl, 1, 0);
     lv_label_set_text(lbl, text);
     lv_obj_center(lbl);
     if (out_lbl) *out_lbl = lbl;
@@ -460,26 +460,22 @@ static void build_screen(void)
     /* ==================== 第 0 页：右滑实时歌词页 ==================== */
     s_l_title_lbl = make_label(s_tile_lyric, s_font_20, 0x58A6FF);
     lv_obj_set_size(s_l_title_lbl, 330, 30);
-    lv_obj_set_style_text_letter_space(s_l_title_lbl, 4, 0);
     lv_label_set_long_mode(s_l_title_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_l_title_lbl, LV_ALIGN_TOP_MID, 0, 32);
     lv_label_set_text(s_l_title_lbl, "歌词");
 
     s_l_prev_lbl = make_label(s_tile_lyric, s_font_20, 0x6E7681);
     lv_obj_set_size(s_l_prev_lbl, 340, 56);
-    lv_obj_set_style_text_letter_space(s_l_prev_lbl, 4, 0);
     lv_obj_align(s_l_prev_lbl, LV_ALIGN_CENTER, 0, -76);
     lv_label_set_text(s_l_prev_lbl, "");
 
     s_l_cur_lbl = make_label(s_tile_lyric, s_font_20, 0xFFFFFF);
     lv_obj_set_size(s_l_cur_lbl, 346, 76);
-    lv_obj_set_style_text_letter_space(s_l_cur_lbl, 4, 0);
     lv_obj_align(s_l_cur_lbl, LV_ALIGN_CENTER, 0, 0);
     lv_label_set_text(s_l_cur_lbl, "右滑主页查看实时歌词");
 
     s_l_next_lbl = make_label(s_tile_lyric, s_font_20, 0x8B949E);
     lv_obj_set_size(s_l_next_lbl, 340, 56);
-    lv_obj_set_style_text_letter_space(s_l_next_lbl, 4, 0);
     lv_obj_align(s_l_next_lbl, LV_ALIGN_CENTER, 0, 78);
     lv_label_set_text(s_l_next_lbl, "");
 
@@ -569,7 +565,6 @@ static void build_screen(void)
     s_q_now_lbl = make_label(now_card, s_font_20, 0xFFFFFF);
     lv_obj_set_size(s_q_now_lbl, 318, 28);
     lv_obj_set_style_text_align(s_q_now_lbl, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_set_style_text_letter_space(s_q_now_lbl, 4, 0);
     lv_label_set_long_mode(s_q_now_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(s_q_now_lbl, LV_ALIGN_LEFT_MID, 0, 0);
     lv_label_set_text(s_q_now_lbl, "等待同步当前曲目...");
@@ -604,7 +599,7 @@ static void build_screen(void)
         lv_obj_t *lbl = lv_label_create(row);
         lv_obj_set_style_text_font(lbl, s_font_20, 0);
         lv_obj_set_style_text_color(lbl, lv_color_hex(0xF0F6FC), 0);
-        lv_obj_set_style_text_letter_space(lbl, 4, 0);
+        lv_obj_set_style_text_letter_space(lbl, 1, 0);
         lv_obj_set_size(lbl, 306, 28);
         lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);
         lv_label_set_text(lbl, "");

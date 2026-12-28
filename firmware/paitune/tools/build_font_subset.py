@@ -34,6 +34,7 @@ def main() -> int:
     font = TTFont(src_font, fontNumber=0)
     opts = Options()
     opts.layout_features = []
+    opts.drop_tables += ["GPOS", "GSUB", "kern"]
     opts.hinting = False
     opts.desubroutinize = True
     subsetter = Subsetter(options=opts)
