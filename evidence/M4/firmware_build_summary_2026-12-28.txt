@@ -1,0 +1,12 @@
+PaiTune v1.0.0 终版固件与伴侣 APK 构建及校验清单
+采集时间: 2026-12-28 23:05 +08:00
+板型: sf32lb52-lchspi-ulp (SiFli SDK v2.5.1, RT-Thread, LVGL v9)
+关键构建配置: LV_TINY_TTF_CACHE_KERNING_CNT=0, LV_TINY_TTF_CACHE_GLYPH_CNT=256 (运行时限 48 字), 8970 字子集字库
+板端内存分析: ROM 4,233,768 / 8,388,608 B (剩余 4,154,840 B), RAM 281,556 / 523,264 B, PSRAM 360,000 / 8,388,608 B
+实机烧录校验: sftool -c SF32LB52 -p COM7 -b 1500000 write_flash --verify main.bin@0x12020000 -> 100% PASS
+
+=== 产物大小与 SHA256 校验值 ===
+firmware main.bin: 4121928 bytes | SHA256=ae3c411ca1a065dc4cae08024c3e65a96fc47630d1dfdc556f5042d0be7a122e
+firmware bootloader.bin: 58496 bytes | SHA256=e59d70db44367d524fbb46a8a014ce0092462e86959d101a8e2e00ad27bb5e21
+firmware ftab.bin: 11288 bytes | SHA256=c775f4518c3e2a672691ee2bb3ed1a1b7da860d2d72a245579c531ef1398064a
+android app-debug.apk: 940778 bytes | SHA256=0396c258f31e7c20d1867fd837d5041f499aab5f8051d0a4217aa0afaaa9c01a

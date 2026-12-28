@@ -2,12 +2,12 @@ submission:
   student_id: "2024210923"
   student_name: "听江声"
   group_id: "个人(1人)"
-  milestone: "M0-入门训练T0至T5"
-  submitted_at: "2026-12-04T13:08:00+08:00"
+  milestone: "M5-总结与答辩（终版交付 v1.0.0）"
+  submitted_at: "2026-12-28T23:05:00+08:00"
 
 dev_agent:
   tool: "Antigravity"
-  model: "Gemini 4 Neon (Medium)"
+  model: "Gemini (Neon)"
   session_log_path: "logs/session_2026-12-04.jsonl"
 
 requirements:
@@ -18,9 +18,17 @@ design:
   architecture_doc_path: "docs/02-方案设计说明.md"
   key_decisions:
     - decision: "电池电量换算采用纯整型分段线性查表插值（ADR-0001）"
-      alternatives_considered: "曾对比单一线性公式（中段误差大）和高阶多项式拟合（引入浮点依赖且换电池难维护）"
-      rationale: "锂电池 OCV-SOC 曲线非线性，纯整型分段查表零浮点依赖、使用 uint64_t 防溢出，并通过 battery_curve_validate() 严格递增校验彻底防除零"
+      alternatives_considered: "曾对比单一线性公式（中段误差大）和高阶多项式拟合（引入浮点依赖）"
+      rationale: "纯整型分段查表零浮点依赖、使用 uint64_t 防溢出，并通过 battery_curve_validate() 严格递增校验防除零"
       decided_by: "agent建议+学生确认"
+    - decision: "采用黄山派 BT PAN + Android 伴侣 App（MediaSession + DeepSeek）双链路共享执行器架构（ADR-0002）"
+      alternatives_considered: "曾对比纯蓝牙 AVRCP HID（无法跨软件枚举/指定目标/获取歌单歌词）与板端直连云端（无法操控手机本机听歌 App）"
+      rationale: "借助 Android 原生 MediaSession 实现免解锁跨软件单源互斥控制、12 首历史异步寻曲与双源 LRC 歌词同步，且密钥仅留手机本机不入库"
+      decided_by: "学生主导+agent细化"
+    - decision: "通过 CONFIG_LV_TINY_TTF_CACHE_KERNING_CNT=0 零侵入绕过 LVGL v9 TinyTTF 上游 int8_t 缓存截断缺陷"
+      alternatives_considered: "曾考虑直接修改 SiFli-SDK 源码（破坏外部 SDK 可复现性）或改用静态位图字库（8970 字占用过大）"
+      rationale: "利用 LVGL 既有 Kconfig 开关关闭有缺陷的 kerning 红黑树缓存，零侵入 SDK 且额外节省内部 SRAM"
+      decided_by: "agent分析+学生验证"
 
 code:
   repo_url: "https://github.com/ting-j-s/Embedded-System"
@@ -28,15 +36,20 @@ code:
 
 physical_verification:
   - item: "黄山派 SF32LB52-ULP 串口状态与运行日志采集（COM8）"
-    required_action: "连接立创·黄山派至 COM8，在 1000000 8N1 下采集板端 msh 命令 pb_info 实时运行输出并保存至 evidence/T5/boot_log_2026-12-04.txt"
+    required_action: "连接立创·黄山派至串口，采集板端 msh 命令 pb_info 实时运行输出并保存至 evidence/T5/boot_log_2026-12-04.txt"
     executed_at: "2026-12-04T12:59:14+08:00"
     evidence_path: "evidence/T5/boot_log_2026-12-04.txt"
-    agent_conclusion: "串口实测确认黄山派（ch13-power 固件）稳定运行（uptime=1572358 ms，events drop=0），WebSocket TLS 已连接（session=8de495ea），MCP 正常，chat 处于 IDLE 待命状态。"
+    agent_conclusion: "串口实测确认黄山派稳定运行（uptime=1572358 ms，events drop=0），WebSocket TLS 已连接，chat 处于 IDLE 待命状态。"
   - item: "黄山派 SF32LB52-ULP 亮屏运行与 LED 实物照片验证"
     required_action: "短按板载按键唤醒低功耗熄屏状态，拍摄包含屏幕显示内容、RGB 状态灯与 USB 连接的实物照片并保存至 evidence/T5/board_2026-12-04.jpg"
     executed_at: "2026-12-04T13:07:46+08:00"
     evidence_path: "evidence/T5/board_2026-12-04.jpg"
-    agent_conclusion: "实物照片清晰显示黄山派通过 USB Type-C 连接，屏幕显示“待命”、黄色表情与“按住 KEY2 说话，或单击进入自动对话”，底部绿色状态灯亮起，与串口日志 chat=IDLE 完全一致。"
+    agent_conclusion: "实物照片清晰显示黄山派通过 USB Type-C 连接，屏幕显示状态与底部状态灯与串口日志一致。"
+  - item: "PaiTune 终版固件构建、烧录校验与三页触控/语音/字体真机验收（COM7）"
+    required_action: "编译带 8970 字中日字库与 TinyTTF kerning 修复的终版固件，经 sftool --verify 烧录至 COM7，并在真机配合 REDMI K80 Ultra 伴侣 App 验证主控、12 首滑动歌单、同步歌词、息屏盲操与 singer 语音控歌"
+    executed_at: "2026-12-28T21:25:06+08:00"
+    evidence_path: "evidence/M4/firmware_build_summary_2026-12-28.txt"
+    agent_conclusion: "固件 ROM 4.23/8 MB、RAM 281.5/523.2 KB、PSRAM 360 KB/8 MB，sftool 烧录校验 100% 通过；真机实测字体排布整齐、多软件单源互斥、12 首滑动歌单、双源实时歌词与异步后台找歌闭环正常。"
 
 test_results:
   - test_id: "TC-001"
@@ -44,38 +57,40 @@ test_results:
     expected: "6 组用例全部通过，0 失败"
     actual: "22 项检查，0 项失败"
     pass: true
-    evidence_path: "evidence/T5/pc_test_output_2026-12-04.txt"
+    evidence_path: "evidence/M4/pc_test_output_2026-12-28.txt"
   - test_id: "TC-002..TC-005"
     description: "电池电量分段线性换算全边界单元测试（tests/test_battery.c）"
     expected: "精确采样点、手算区间插值、超界钳位与非法表防御全部通过"
     actual: "30 项检查，0 项失败"
     pass: true
-    evidence_path: "evidence/T5/pc_test_output_2026-12-04.txt"
-  - test_id: "TC-101"
-    description: "PC 端 C99 严格编译与全量单元测试（含 moving_avg）"
-    expected: "-std=c99 -Wall -Wextra -Werror 0 警告，3 个测试文件全部通过"
-    actual: "3 个测试文件共 73 项检查，0 项失败"
+    evidence_path: "evidence/M4/pc_test_output_2026-12-28.txt"
+  - test_id: "TC-006..TC-010"
+    description: "PaiTune 跨端音乐控制、三页 UI、DeepSeek 语音意图与延迟可靠性验收"
+    expected: "多软件互斥、状态同步、语音点歌、异步防超时与无密钥入库全部满足"
+    actual: "真机全链路联调通过，PC 端 test_music_ctrl.c 70/70 项检查通过"
     pass: true
-    evidence_path: "evidence/T5/pc_test_output_2026-12-04.txt"
-  - test_id: "TC-102"
-    description: "battery.c 纯整型无浮点与防除零静态及边界验证"
-    expected: "源码不含 float/double，重复电压表返回 -1"
-    actual: "静态检查无浮点，重复/非递增电压表用例全部通过"
+    evidence_path: "evidence/M4/pc_test_output_2026-12-28.txt"
+  - test_id: "TC-101..TC-102"
+    description: "PC 端 C99 严格编译与全量单元测试（4 个测试文件）"
+    expected: "-std=c99 -Wall -Wextra -Werror 0 警告，4 个测试文件全部通过"
+    actual: "4 个测试文件共 143 项检查，0 项失败"
     pass: true
-    evidence_path: "evidence/T5/pc_test_output_2026-12-04.txt"
+    evidence_path: "evidence/M4/pc_test_output_2026-12-28.txt"
 
 known_issues:
-  - "src/debounce.c 与 src/battery.c 当前仅完成 PC 主机端单元测试，尚未接入黄山派板级 GPIO 与 ADC 实测，将在正式产品集成阶段补测。"
-  - "ch13-power 固件空载 60 秒会自动熄屏进入低功耗睡眠，需短按按键唤醒屏幕。"
+  - "网易云音乐与酷狗音乐未向 Android 系统 MediaSession.setQueue() 上报完整播放队列，伴侣端采用按应用记录最近 12 首历史 + 异步前后各 11 首静默步进定位，无法跨歌单全网搜歌。"
+  - "HyperOS 长时间锁屏省电可能自动关闭蓝牙网络共享（BT PAN reason=9），板端已加入 5 秒自动重连机制，演示前需保持手机蓝牙网络共享开启。"
 
 self_review: |
-  本次里程碑（M0 入门训练 T0–T5）已完成：
-  1. T0–T4 全部工程与文档闭环均在独立分支按规范提交并合并至 main，打好 T1-done 标签，3 个 PC 单元测试文件（73 项断言）100% 通过，需求追踪（REQ-001/002/101/102）在 PRD/设计/测试计划/测试报告间完全闭合。
-  2. T0 阶段发现并修复了 Windows 中文路径下 MinGW ld.exe 在 run_tests.py 中的链接失败问题，未修改任何 check_*.py 检查脚本。
-  3. T5 已在真实黄山派（COM8）上采集带时间戳的串口运行日志，并按物理验证暂停协议等待学生补充实物照片与学号后再最终合并与归档。
+  PaiTune 个人课程大作业已完成全部 M0–M5 里程碑闭环：
+  1. 完成可移植 C99 核心模块（src/moving_avg、debounce、battery、music_ctrl），PC 端 4 个测试文件共 143 项检查 100% 通过，需求追踪 REQ-001..006 / REQ-101..103 完整闭合。
+  2. 完成立创·黄山派（SF32LB52-ULP）板端固件与 Android 伴侣 App 全链路真机集成：实现多软件单源互斥播控、三页滑动触控 UI（实时歌词 / 极简主控 / 12 首滑动歌单）、纯黑 AMOLED 息屏盲操与 KEY1 快捷键、`singer` 语音唤醒 + DeepSeek 独占音乐意图控制。
+  3. 攻克并闭环了 PSRAM 内存治理、48 字 TinyTTF 缓存防 OOM、8970 字中日字库定制、LVGL v9 上游 TinyTTF int8_t kerning 缓存溢出叠字 Bug、CO5300 息屏竞态以及酷狗后台异步防超时找歌等典型嵌入式工程问题。
 
 human_checkpoints:
-  - decision_point: "T0 仓库路径、远程仓库与 1 人团队入门训练路线确认"
-    student_confirmation: "明确指定将无损解压副本放至桌面课程目录、工作仓库放至 D:\\Antigravity\\嵌入式大作业、绑定 GitHub 仓库 https://github.com/ting-j-s/Embedded-System，并先完成全部入门训练。"
-  - decision_point: "T4 电池电量换算算法选型（ADR-0001）"
-    student_confirmation: "采用纯整型分段线性查表插值方案，明确要求提供非递增/重复电压采样表校验防除零，并在测试中手算核对区间插值期望值。"
+  - decision_point: "T0 仓库路径、远程仓库与 1 人团队路线确认"
+    student_confirmation: "指定工作仓库 D:\\Antigravity\\嵌入式大作业、绑定 GitHub 仓库 https://github.com/ting-j-s/Embedded-System，独立完成全部训练与产品研发。"
+  - decision_point: "M1 PaiTune 立项与双端架构决策（ADR-0002）"
+    student_confirmation: "确认采用黄山派 BT PAN + Android 伴侣 App（MediaSession + DeepSeek Function Calling）架构，覆盖网易云与酷狗单源互斥控制。"
+  - decision_point: "M3 扩展功能（歌单/歌词/息屏盲操/singer 唤醒词）与 M4 深度缺陷回归"
+    student_confirmation: "全程在真实黄山派与手机上实测验收，反馈并推动解决了字体叠字、酷狗找歌超时误报、滑动防误触与 KWS 抗外放门限问题。"
